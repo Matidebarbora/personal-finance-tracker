@@ -1,4 +1,3 @@
-import sqlite3
 from datetime import date
 from textual.app import App, ComposeResult
 from textual.screen import ModalScreen, Screen
@@ -8,6 +7,13 @@ from textual.theme import Theme
 from textual import on
 from rich.text import Text
 from rich.cells import cell_len
+from core import (ACCOUNT_NAMES, STATEMENT_CLOSE_DAY, add_category, carry_forward_period,
+                  compute_balances, compute_bcc_bar_segments, delete_category,
+                  delete_category_group, delete_transaction, delete_transactions, get_categories,
+                  get_current_period, get_group_summaries, get_periods, get_transactions, init_db,
+                  period_for_date, period_range_label, save_transaction,
+                  toggle_transaction_checked, toggle_transaction_status,
+                  update_category_group_name, update_leaf_name, window_totals)
 
 # --- Theme (matches the Option B mockup) ---
 WALLET_THEME = Theme(
@@ -34,40 +40,6 @@ WALLET_THEME = Theme(
 )
 
 # --- Helper Functions ---
-def get_current_month():
-    return date.today().strftime("%Y-%m")
-
-def get_month_options():
-    today = date.today()
-    options = []
-    for i in range(-6, 13): 
-        m = (today.month - 1 + i) % 12 + 1
-        y = today.year + (today.month - 1 + i) // 12
-        period_str = f"{y}-{m:02d}"
-        options.append((period_str, period_str))
-    return options
-
-# Credit-card statement cycle: the card closes on the 24th. A charge dated after the
-# 24th belongs to next month's statement; on/before it belongs to this month's.
-STATEMENT_CLOSE_DAY = 24
-
-def period_for_date(date_str: str) -> str:
-    """Statement-anchored period (YYYY-MM) for a YYYY-MM-DD date."""
-    d = date.fromisoformat(date_str)
-    if d.day > STATEMENT_CLOSE_DAY:
-        y = d.year + (1 if d.month == 12 else 0)
-        m = 1 if d.month == 12 else d.month + 1
-        return f"{y}-{m:02d}"
-    return f"{d.year}-{d.month:02d}"
-
-def period_range_label(period: str) -> str:
-    """Human label for a period's statement window, e.g. '25 May - 24 Jun'."""
-    y, m = map(int, period.split("-"))
-    end = date(y, m, STATEMENT_CLOSE_DAY)
-    py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
-    start = date(py, pm, STATEMENT_CLOSE_DAY + 1)
-    return f"{start.strftime('%d %b')} - {end.strftime('%d %b')}"
-
 def node_base_text(prefix: str, name: str) -> str:
     return f"{prefix} {name}"
 
@@ -79,7 +51,6 @@ def format_node_label(base_text: str, depth: int, base_style: str = "", all_chec
         t.append("✓", style="bold green")
     return t
 
-ACCOUNT_NAMES = {"CC": "Cuenta Corriente", "TCN": "TC Nacional", "TCI": "TC Internacional"}
 
 # --- Option B palette (GnuCash/Quicken style) ---
 ACCOUNT_STYLES = {"CC": "bold #d4a843", "TCN": "bold #a06cd5", "TCI": "bold #4ec9b0"}  # gold / purple / teal
@@ -111,236 +82,6 @@ def group_style(item_types) -> str:
     if types == {"Expense"}:
         return EXPENSE_STYLE
     return MIXED_STYLE
-
-def compute_bcc_bar_segments(cc_unpaid: float, tcn: float, tci: float, funds: float):
-    """Percentage widths for the dashboard's balance bar: the box represents 100% = funds
-    (CURRENT BCC + still-unpaid CC income, i.e. everything REAL EXPECTED starts from), and
-    cc_unpaid/tcn/tci are drawn as proportional segments inside it — a direct visualization
-    of the REAL EXPECTED formula. Under capacity, the unused space is the 'leftover'
-    (= REAL EXPECTED) segment. Over capacity (commitments exceed funds), segments are
-    rescaled to fill exactly 100% — same never-overflow rule used elsewhere in this app —
-    and there's no leftover segment; the caller shows the shortfall as text instead.
-    Returns (pcts: list[float] len 3, leftover_pct, overspent)."""
-    amounts = [max(0.0, cc_unpaid), max(0.0, tcn), max(0.0, tci)]
-    total = sum(amounts)
-    overspent = funds <= 0 or total > funds
-    baseline = total if overspent else funds
-    if baseline <= 0:
-        return [0.0, 0.0, 0.0], 0.0, overspent
-    pcts = [amt / baseline * 100 for amt in amounts]
-    leftover_pct = 0.0 if overspent else max(0.0, 100 - sum(pcts))
-    return pcts, leftover_pct, overspent
-
-def get_group_summaries(period):
-    """All (account, category) groups for a period, each with its actual (paid) and
-    expected (paid+unpaid) totals. Independent of the tree's smart-flatten display —
-    every category shows here, promoted-to-a-leaf or not."""
-    categories = get_categories()
-    txs = get_transactions(period)
-    summaries = []
-    for acc_key in ["CC", "TCN", "TCI"]:
-        acc_categories = [c for c in categories if c[1] == acc_key]
-        cat_groups = {}
-        for c in acc_categories:
-            cat_groups.setdefault(c[3], []).append(c)
-        for cat_name in sorted(cat_groups.keys()):
-            cat_txs = [tx for tx in txs if tx[2] == acc_key and tx[4] == cat_name]
-            summaries.append({
-                "account": acc_key,
-                "category": cat_name,
-                "actual": sum(tx[6] for tx in cat_txs if tx[7] == 'Paid'),
-                "expected": sum(tx[6] for tx in cat_txs),
-            })
-    return summaries
-
-# --- Database Setup & Operations ---
-DB_NAME = "finances.db"
-
-def init_db():
-    with sqlite3.connect(DB_NAME) as conn:
-        cursor = conn.cursor()
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS transactions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                period TEXT,
-                account TEXT,
-                type TEXT,
-                category TEXT,
-                description TEXT,
-                amount REAL,
-                status TEXT DEFAULT 'Paid',
-                note TEXT DEFAULT '',
-                date TEXT DEFAULT '',
-                installments_left INTEGER DEFAULT 0
-            )
-        ''')
-        # Migrations
-        cursor.execute("PRAGMA table_info(transactions)")
-        cols = [col[1] for col in cursor.fetchall()]
-        if 'period' not in cols:
-            cursor.execute(f"ALTER TABLE transactions ADD COLUMN period TEXT DEFAULT '{get_current_month()}'")
-        if 'status' not in cols:
-            cursor.execute("ALTER TABLE transactions ADD COLUMN status TEXT DEFAULT 'Paid'")
-        if 'note' not in cols:
-            cursor.execute("ALTER TABLE transactions ADD COLUMN note TEXT DEFAULT ''")
-        if 'checked' not in cols:
-            cursor.execute("ALTER TABLE transactions ADD COLUMN checked INTEGER DEFAULT 0")
-        if 'date' not in cols:
-            cursor.execute("ALTER TABLE transactions ADD COLUMN date TEXT DEFAULT ''")
-            # Backfill a synthetic date inside each row's existing period (the 15th maps
-            # back to the same period under the statement rule, so nothing reshuffles).
-            cursor.execute("UPDATE transactions SET date = period || '-15' WHERE date IS NULL OR date = ''")
-        if 'installments_left' not in cols:
-            cursor.execute("ALTER TABLE transactions ADD COLUMN installments_left INTEGER DEFAULT 0")
-            
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS categories (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                account TEXT,
-                type TEXT,
-                category TEXT,
-                description TEXT,
-                is_fixed INTEGER DEFAULT 0
-            )
-        ''')
-        cursor.execute("PRAGMA table_info(categories)")
-        if 'is_fixed' not in [col[1] for col in cursor.fetchall()]:
-            cursor.execute("ALTER TABLE categories ADD COLUMN is_fixed INTEGER DEFAULT 0")
-
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT
-            )
-        ''')
-        conn.commit()
-
-# Transactions DB Calls
-def get_transactions(period):
-    with sqlite3.connect(DB_NAME) as conn:
-        return conn.execute("SELECT id, period, account, type, category, description, amount, status, note, checked, date, installments_left FROM transactions WHERE period = ?", (period,)).fetchall()
-
-def add_transaction(period, account, tx_type, category, description, amount, status="Paid", note="", tx_date="", installments_left=0):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("INSERT INTO transactions (period, account, type, category, description, amount, status, note, date, installments_left) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (period, account, tx_type, category, description, amount, status, note, tx_date, installments_left))
-
-def update_transaction(tx_id, period, account, tx_type, category, description, amount, status, note, tx_date, installments_left):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("UPDATE transactions SET period=?, account=?, type=?, category=?, description=?, amount=?, status=?, note=?, date=?, installments_left=? WHERE id=?",
-                     (period, account, tx_type, category, description, amount, status, note, tx_date, installments_left, tx_id))
-
-def delete_transaction(tx_id):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
-
-def delete_transactions(tx_ids):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.executemany("DELETE FROM transactions WHERE id = ?", [(tx_id,) for tx_id in tx_ids])
-
-def toggle_transaction_status(tx_id):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("UPDATE transactions SET status = CASE WHEN status='Paid' THEN 'Unpaid' ELSE 'Paid' END WHERE id=?", (tx_id,))
-
-def toggle_transaction_checked(tx_id):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("UPDATE transactions SET checked = CASE WHEN checked=1 THEN 0 ELSE 1 END WHERE id=?", (tx_id,))
-
-def compute_balance_components(period, txs):
-    """Shared balance math for a period: (tcn, tci, cc_egresos_unpaid, cc_income_unpaid).
-    Used by both the main UI (calculate_balances) and the DashboardScreen, so the two never
-    drift apart. tcn/tci are the FULL statement total (paid + unpaid) — REAL EXPECTED treats
-    the whole card balance as a draw against current funds, not just what's still unpaid.
-    cc_income_unpaid is income still marked Unpaid (e.g. a paycheck not yet received): REAL
-    EXPECTED is the projected end-of-period scenario, so pending income counts, same as
-    pending expenses do."""
-    tcn = sum(tx[6] for tx in txs if tx[2] == 'TCN' and tx[3] == 'Expense')
-    tci = sum(tx[6] for tx in txs if tx[2] == 'TCI' and tx[3] == 'Expense')
-    cc_egresos_unpaid = sum(tx[6] for tx in txs if tx[2] == 'CC' and tx[3] == 'Expense' and tx[4] == 'Egresos' and tx[7] != 'Paid')
-    cc_income_unpaid = sum(tx[6] for tx in txs if tx[2] == 'CC' and tx[3] == 'Income' and tx[7] != 'Paid')
-    return tcn, tci, cc_egresos_unpaid, cc_income_unpaid
-
-def compute_current_bcc(txs):
-    """Actual settled checking balance: only PAID CC transactions count. Unlike REAL
-    EXPECTED, this never includes the forward-looking ARRIENDO PRÓX. reserve — using
-    REAL EXPECTED for the Saldo Mes Anterior handoff would double-subtract rent (once as
-    next period's reserve, again as next period's own recorded Arriendo expense)."""
-    cc_paid_incomes = sum(tx[6] for tx in txs if tx[2] == 'CC' and tx[3] == 'Income' and tx[7] == 'Paid')
-    cc_paid_expenses = sum(tx[6] for tx in txs if tx[2] == 'CC' and tx[3] == 'Expense' and tx[7] == 'Paid')
-    return cc_paid_incomes - cc_paid_expenses
-
-def carry_forward_period(period):
-    """Auto-populate an empty period with the most recent prior period's line items,
-    all marked Unpaid. No-op if the period already has transactions, so it never
-    overwrites work in progress.
-
-    Installment purchases (installments_left > 0) count down by one each time they're
-    carried forward, and stop being generated once the last installment has been copied
-    (installments_left == 1 in the source row means that was the final payment).
-
-    Traceability handoff: the prior period's own CURRENT BCC (actual settled checking
-    balance — PAID CC transactions only) replaces whatever amount 'Saldo Mes Anterior'
-    had, so each period's starting balance is the real result of the previous one — not
-    just a stale copy of last month's number. This must be CURRENT BCC, not REAL EXPECTED:
-    REAL EXPECTED already reserves next period's rent (ARRIENDO PRÓX.), and that same rent
-    shows up again as next period's own recorded Arriendo expense — using REAL EXPECTED
-    here would subtract that rent twice."""
-    with sqlite3.connect(DB_NAME) as conn:
-        has_any = conn.execute("SELECT 1 FROM transactions WHERE period=? LIMIT 1", (period,)).fetchone()
-        if has_any:
-            return
-        prev_row = conn.execute("SELECT period FROM transactions WHERE period < ? ORDER BY period DESC LIMIT 1", (period,)).fetchone()
-        if not prev_row:
-            return
-        prev_period = prev_row[0]
-        rows = conn.execute(
-            "SELECT account, type, category, description, amount, installments_left FROM transactions WHERE period=?", (prev_period,)
-        ).fetchall()
-        default_date = f"{period}-15"  # inside the period; user sets the real date on edit
-        current_bcc_prev = compute_current_bcc(get_transactions(prev_period))
-
-        new_rows = []
-        for acc, tx_type, cat, desc, amt, inst_left in rows:
-            if acc == 'CC' and tx_type == 'Income' and desc == 'Saldo Mes Anterior':
-                amt = current_bcc_prev
-            if inst_left and inst_left > 0:
-                if inst_left <= 1:
-                    continue  # last installment was already carried; don't generate another
-                inst_left -= 1
-            new_rows.append((period, acc, tx_type, cat, desc, amt, default_date, inst_left or 0))
-
-        if new_rows:
-            conn.executemany(
-                "INSERT INTO transactions (period, account, type, category, description, amount, status, note, checked, date, installments_left) VALUES (?, ?, ?, ?, ?, ?, 'Unpaid', '', 0, ?, ?)",
-                new_rows
-            )
-
-# Categories DB Calls
-def get_categories():
-    with sqlite3.connect(DB_NAME) as conn:
-        return conn.execute("SELECT id, account, type, category, description FROM categories ORDER BY category, description").fetchall()
-
-def add_category(account, tx_type, category, description):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("INSERT INTO categories (account, type, category, description) VALUES (?, ?, ?, ?)", (account, tx_type, category, description))
-
-def delete_category(cat_id):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("DELETE FROM categories WHERE id = ?", (cat_id,))
-
-def delete_category_group(account, category):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("DELETE FROM categories WHERE account = ? AND category = ?", (account, category))
-
-def update_category_group_name(account, old_cat, new_cat):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("UPDATE categories SET category = ? WHERE account = ? AND category = ?", (new_cat, account, old_cat))
-        conn.execute("UPDATE transactions SET category = ? WHERE account = ? AND category = ?", (new_cat, account, old_cat))
-
-def update_leaf_name(cat_id, account, category, old_desc, new_desc):
-    with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("UPDATE categories SET description = ? WHERE id = ?", (new_desc, cat_id))
-        conn.execute("UPDATE transactions SET description = ? WHERE account = ? AND category = ? AND description = ?", (new_desc, account, category, old_desc))
 
 # --- Modals ---
 class TransactionModal(ModalScreen[dict]):
@@ -581,10 +322,9 @@ class DashboardScreen(Screen):
     async def refresh_dashboard(self) -> None:
         period = self.period
         txs = get_transactions(period)
-        current_bcc = compute_current_bcc(txs)
-        tcn, tci, cc_unpaid, income_unpaid = compute_balance_components(period, txs)
-        funds = current_bcc + income_unpaid
-        real_expected = funds - tcn - tci - cc_unpaid
+        b = compute_balances(period, txs)
+        tcn, tci, cc_unpaid = b["tcn"], b["tci"], b["cc_unpaid"]
+        funds, real_expected = b["funds"], b["real_expected"]
 
         pcts, leftover_pct, overspent = compute_bcc_bar_segments(cc_unpaid, tcn, tci, funds)
         seg_specs = [
@@ -715,6 +455,7 @@ class FinanceTrackerApp(App):
         self.current_filter = None 
 
     def compose(self) -> ComposeResult:
+        init_db()
         yield Header()
         with Horizontal(id="main-container"):
             with Vertical(id="sidebar"):
@@ -732,7 +473,7 @@ class FinanceTrackerApp(App):
             with Vertical(id="content"):
                 with Vertical(id="top-bar"):
                     with Horizontal(id="top-bar-row1"):
-                        yield Select(get_month_options(), value=get_current_month(), id="input_period")
+                        yield Select([(p, p) for p in get_periods()], value=get_current_period(), id="input_period")
                         yield Label("", id="lbl_period_range", classes="period-range")
                         yield Label("Checked 0 of 0", id="lbl_checked", classes="top-metric")
                     yield Label("Subtotal: $0", id="lbl_subtotal", classes="top-metric-full")
@@ -742,7 +483,6 @@ class FinanceTrackerApp(App):
     def on_mount(self) -> None:
         self.register_theme(WALLET_THEME)
         self.theme = "wallet-dark"
-        init_db()
         table = self.query_one(DataTable)
         table.cursor_type = "row"
         table.add_columns("ID", "Date", "Account", "Type", "Status", "Description", "Note", "Amount", "Cuotas", "✓")
@@ -907,22 +647,18 @@ class FinanceTrackerApp(App):
                 window_name = self.current_filter["category"]
             else:
                 window_name = self.current_filter["category"] if self.current_filter.get("is_promoted") else self.current_filter["desc"]
-            actual = sum(tx[6] for tx in filtered_txs if tx[7] == 'Paid')
-            expected = sum(tx[6] for tx in filtered_txs)
+            actual, expected = window_totals(filtered_txs)
         else:
             window_name = ACCOUNT_NAMES.get(self.current_filter['account'], '') if self.current_filter else "Overall"
-            actual = (sum(tx[6] for tx in filtered_txs if tx[3] == 'Income' and tx[7] == 'Paid')
-                      - sum(tx[6] for tx in filtered_txs if tx[3] == 'Expense' and tx[7] == 'Paid'))
-            expected = (sum(tx[6] for tx in filtered_txs if tx[3] == 'Income')
-                        - sum(tx[6] for tx in filtered_txs if tx[3] == 'Expense'))
+            actual, expected = window_totals(filtered_txs, net=True)
 
         self.query_one("#lbl_subtotal", Label).update(f"{window_name} — Actual ${actual:,.0f} / Esperado ${expected:,.0f}")
 
     def calculate_balances(self, txs) -> None:
         period = self.query_one("#input_period", Select).value
-        tcn, tci, cc_unpaid, income_unpaid = compute_balance_components(period, txs)
-        current_bcc = compute_current_bcc(txs)
-        balance_real = current_bcc + income_unpaid - tcn - tci - cc_unpaid
+        b = compute_balances(period, txs)
+        current_bcc, income_unpaid, tcn, tci = b["current_bcc"], b["income_unpaid"], b["tcn"], b["tci"]
+        cc_unpaid, balance_real = b["cc_unpaid"], b["real_expected"]
 
         self.query_one("#lbl_current_bcc", Label).update(f"CURRENT BCC: ${current_bcc:,.0f}")
         self.query_one("#lbl_income_unpaid", Label).update(f"INGRESOS CC UNPAID: ${income_unpaid:,.0f}")
@@ -990,11 +726,10 @@ class FinanceTrackerApp(App):
 
     def on_transaction_saved(self, data) -> None:
         if data:
-            if data["id"]: update_transaction(data["id"], data["period"], data["acc"], data["type"], data["cat"], data["desc"], data["amt"], data["status"], data["note"], data["date"], data["installments_left"])
-            else: add_transaction(data["period"], data["acc"], data["type"], data["cat"], data["desc"], data["amt"], data["status"], data["note"], data["date"], data["installments_left"])
+            saved_period = save_transaction(data)
             viewed = self.query_one("#input_period", Select).value
-            if data["period"] != viewed:
-                self.notify(f"Saved to {data['period']} (dated after the {STATEMENT_CLOSE_DAY}th).", severity="information")
+            if saved_period != viewed:
+                self.notify(f"Saved to {saved_period} (dated after the {STATEMENT_CLOSE_DAY}th).", severity="information")
             self.build_tree_structure()
             self.refresh_table()
 

@@ -1,0 +1,150 @@
+"""Tests for the business rules. Run with: python3 -m unittest discover -s tests"""
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from datetime import date
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import core
+
+
+class DBTest(unittest.TestCase):
+    """Each test gets its own empty database, never the real finances.db."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(core, "DB_NAME", os.path.join(tmp.name, "test.db"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        core.init_db()
+
+    def add(self, desc, amount=100, period="2026-12", acc="TCN", kind="Expense",
+            cat="Cuentas Fijas", status="Unpaid", installments=0):
+        core.add_transaction(period, acc, kind, cat, desc, amount, status, "", period + "-10", installments)
+
+    def rows(self, period):
+        return {tx[5]: tx for tx in core.get_transactions(period)}
+
+    def data(self, desc, day, tx_id=None):
+        return dict(id=tx_id, acc="TCN", type="Expense", cat="Varios", desc=desc, amt=5,
+                    status="Paid", note="", date=day, installments_left=0)
+
+
+class PeriodTests(unittest.TestCase):
+    def test_statement_closes_on_the_24th(self):
+        self.assertEqual(core.period_for_date("2026-06-24"), "2026-06")
+        self.assertEqual(core.period_for_date("2026-06-25"), "2026-07")
+        self.assertEqual(core.period_for_date("2026-12-30"), "2027-01")
+
+    def test_range_label_crosses_the_year(self):
+        self.assertEqual(core.period_range_label("2027-01"), "25 Dec - 24 Jan")
+
+    def test_current_period_follows_the_statement(self):
+        with mock.patch.object(core, "date", wraps=date) as fake:
+            fake.today.return_value = date(2026, 12, 30)
+            self.assertEqual(core.get_current_period(), "2027-01")
+
+
+class PeriodListTests(DBTest):
+    def test_old_periods_with_data_stay_listed(self):
+        self.add("Vieja", period="2020-01")
+        periods = core.get_periods()
+        self.assertEqual(periods[0], "2020-01")
+        self.assertIn(core.get_current_period(), periods)
+
+
+class BalanceTests(DBTest):
+    def setUp(self):
+        super().setUp()
+        cc = dict(acc="CC", cat="Egresos")
+        self.add("Sueldo", 1000, acc="CC", kind="Income", cat="Ingresos", status="Paid")
+        self.add("Bono", 200, acc="CC", kind="Income", cat="Ingresos")
+        self.add("Arriendo", 300, status="Paid", **cc)
+        self.add("Gastos comunes", 50, **cc)
+        self.add("Enel", 100, status="Paid")
+        self.add("Netflix", 60)
+        self.add("Compra", 20, acc="TCI")
+
+    def test_real_expected(self):
+        b = core.compute_balances("2026-12")
+        self.assertEqual(b["current_bcc"], 700)
+        self.assertEqual(b["income_unpaid"], 200)
+        self.assertEqual((b["tcn"], b["tci"], b["cc_unpaid"]), (160, 20, 50))
+        self.assertEqual(b["real_expected"], 670)
+
+    def test_window_totals(self):
+        txs = core.get_transactions("2026-12")
+        self.assertEqual(core.window_totals([t for t in txs if t[2] == "TCN"]), (100, 160))
+        self.assertEqual(core.window_totals([t for t in txs if t[2] == "CC"], net=True), (700, 850))
+
+    def test_group_summaries(self):
+        core.add_category("TCN", "Expense", "Cuentas Fijas", "Enel")
+        [group] = core.get_group_summaries("2026-12")
+        self.assertEqual((group["actual"], group["expected"]), (100, 160))
+
+
+class BarTests(unittest.TestCase):
+    def test_leftover_fills_the_bar(self):
+        pcts, leftover, over = core.compute_bcc_bar_segments(10, 20, 30, 100)
+        self.assertEqual((pcts, leftover, over), ([10, 20, 30], 40, False))
+
+    def test_overspent_never_overflows(self):
+        pcts, leftover, over = core.compute_bcc_bar_segments(100, 200, 100, 200)
+        self.assertEqual((sum(pcts), leftover, over), (100, 0, True))
+
+
+class CarryForwardTests(DBTest):
+    def test_copies_as_unpaid_and_hands_over_the_paid_balance(self):
+        self.add("Sueldo", 1000, acc="CC", kind="Income", status="Paid")
+        self.add("Arriendo", 300, acc="CC", status="Paid")
+        self.add("Saldo Mes Anterior", 9999, acc="CC", kind="Income")
+        core.carry_forward_period("2027-01")
+        rows = self.rows("2027-01")
+        self.assertEqual(rows["Saldo Mes Anterior"][6], 700)
+        self.assertEqual({tx[7] for tx in rows.values()}, {"Unpaid"})
+        self.assertEqual({tx[9] for tx in rows.values()}, {0})
+
+    def test_does_not_touch_a_period_with_rows(self):
+        self.add("Enel")
+        self.add("Manual", period="2027-01")
+        core.carry_forward_period("2027-01")
+        self.assertEqual(set(self.rows("2027-01")), {"Manual"})
+
+    def test_installments_count_down_and_stop(self):
+        self.add("Iphone", installments=2)
+        core.carry_forward_period("2027-01")
+        self.assertEqual(self.rows("2027-01")["Iphone"][11], 1)
+        core.carry_forward_period("2027-02")
+        self.assertNotIn("Iphone", self.rows("2027-02"))
+
+
+class SaveTests(DBTest):
+    def test_new_row_in_unopened_period_keeps_recurring_items(self):
+        self.add("Enel")
+        self.assertEqual(core.save_transaction(self.data("Nueva", "2026-12-28")), "2027-01")
+        self.assertEqual(set(self.rows("2027-01")), {"Enel", "Nueva"})
+
+    def test_moving_a_row_does_not_duplicate_it(self):
+        self.add("Enel")
+        self.add("Compra")
+        tx_id = self.rows("2026-12")["Compra"][0]
+        core.save_transaction(self.data("Compra", "2026-12-28", tx_id))
+        self.assertEqual(set(self.rows("2026-12")), {"Enel"})
+        self.assertEqual(sorted(t[5] for t in core.get_transactions("2027-01")), ["Compra", "Enel"])
+
+
+class CategoryTests(DBTest):
+    def test_renaming_a_group_renames_its_history(self):
+        core.add_category("TCN", "Expense", "Cuentas Fijas", "Enel")
+        self.add("Enel")
+        core.update_category_group_name("TCN", "Cuentas Fijas", "Servicios")
+        self.assertEqual(self.rows("2026-12")["Enel"][4], "Servicios")
+        self.assertEqual(core.get_categories()[0][3], "Servicios")
+
+
+if __name__ == "__main__":
+    unittest.main()

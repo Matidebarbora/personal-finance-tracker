@@ -10,7 +10,7 @@ python3 app.py
 
 - Python 3.12, **Textual 7.4** and **Rich** (no `requirements.txt` — install with `pip install textual rich`).
 - The SQLite file `finances.db` is created/migrated automatically on first launch (`init_db()`), in the working directory.
-- No tests. Verify changes by running headless with Textual's pilot, e.g.:
+- Tests cover `core.py`: `python3 -m unittest discover -s tests`. Verify UI changes by running headless with Textual's pilot, e.g.:
   ```python
   async with FinanceTrackerApp().run_test(size=(120, 40)) as pilot:
       await pilot.pause()
@@ -19,13 +19,9 @@ python3 app.py
 
 ## Architecture
 
-Everything lives in `app.py` (~900 lines), organized as:
-
-1. **Module-level helpers & palette** — `get_current_month`, `get_month_options`, `node_base_text`, `format_node_label`, the `WALLET_THEME` (custom Textual `Theme`), the Option-B color constants (`ACCOUNT_STYLES`, `INCOME_STYLE`, `EXPENSE_STYLE`, `group_style()`, etc.), and the dashboard's bar helpers (`render_fill_bar`, `compute_bcc_bar_segments`, `get_group_summaries`).
-2. **DB layer** — module-level functions, each opens its own `sqlite3.connect(DB_NAME)`. No ORM, no connection pooling, no shared cursor.
-3. **Modal screens** — `TransactionModal`, `InputModal`, `NewCategoryModal`, `ConfirmModal` (each `ModalScreen` with inline CSS).
-4. **`DashboardScreen`** — a full-screen (non-modal) `Screen`, opened with `Ctrl+D`, closed with `Esc`/`q`/`Ctrl+D`. See "Dashboard" below.
-5. **`FinanceTrackerApp`** — the main `App`: tree build, table refresh, balance calc, and hotkey actions.
+- **`core.py`** — business rules and data access, no UI imports: periods, SQLite functions (each opens its own connection), carry-forward, `save_transaction`, `compute_balances`, `window_totals`, group summaries. Any new interface goes through this module; don't compute money figures in UI code.
+- **`app.py`** — the Textual TUI: theme and palette, modals, `DashboardScreen`, `FinanceTrackerApp`.
+- **`tests/test_core.py`** — `python3 -m unittest discover -s tests`. Uses temporary databases via `core.DB_NAME`, never the real one.
 
 ### Accounts (hardcoded)
 `ACCOUNT_NAMES = {"CC": "Cuenta Corriente", "TCN": "TC Nacional", "TCI": "TC Internacional"}` and `acc_order = ["CC", "TCN", "TCI"]` in `build_tree_structure`. These three are fixed — the root accounts can't be deleted. CC is the checking account; TCN/TCI are credit cards.
@@ -45,7 +41,7 @@ Three tables, all created/migrated in `init_db()` (migrations are inline `ALTER 
 
 - **Tree = Account → Category → Leaf**, built in `build_tree_structure()`. A **two-pass** build aligns the green ✓ ticks to a shared column (`tick_col` derived from the widest node + `tree.guide_depth`).
 - **Smart-flatten**: a category with exactly **one** item is *promoted* — rendered directly at the account level using the **category name** (not the item name), with `data["is_promoted"]=True` and no expand arrow. Multi-item categories stay as groups. Promoted nodes behave as leaves for filtering/add, but rename/delete/subtotal use the **category** name. Adding a 2nd item auto-re-nests on next rebuild.
-- **Automatic carry-forward** (`carry_forward_period`): when you land on a period with **no** transactions, all line items from the most recent prior period are copied in as **Unpaid/unchecked**. No-op if the period already has any rows, so it never clobbers work. Triggered in `on_mount` and `on_period_changed` — there is no manual "generate" key anymore.
+- **Automatic carry-forward** (`carry_forward_period`): when you land on a period with **no** transactions, all line items from the most recent prior period are copied in as **Unpaid/unchecked**. No-op if the period already has any rows, so it never clobbers work. Triggered in `on_mount`, `on_period_changed`, and in `on_transaction_saved` for the target period *before* writing (otherwise that one row would block the carry-forward; `exclude_id` avoids duplicating a row being moved). The default period is `get_current_period()` (statement period of today), and the selector also lists every period that has data. — there is no manual "generate" key anymore.
 - **Cross-period traceability**: while carrying forward, the `Saldo Mes Anterior` row (account `CC`, type `Income`) doesn't just copy its old amount — its value is replaced with the **prior period's CURRENT BCC** (`compute_current_bcc()`, PAID CC transactions only), so each period's starting balance is the real settled result of the previous one, not a stale manual number. This must be CURRENT BCC and *not* REAL EXPECTED: REAL EXPECTED is a projection that already subtracts this period's pending card statements and unpaid Egresos (and adds unpaid income) — carrying that forward would count those same items again once they settle as real transactions next period. Not clamped at 0: a negative CURRENT BCC carries forward as a negative "income" row (honestly showing the next period starts in the hole), which is why the table colors income red instead of green when `amount < 0`. `compute_balance_components()` is the single shared formula used by both the UI (`calculate_balances`) and this handoff path — don't reimplement the BCC/TCN/TCI/unpaid math a third time.
 - **Installment purchases** (`installments_left`): set on a transaction via the "Cuotas restantes" field in `TransactionModal` (0/blank = normal recurring row, unaffected). On each carry-forward, a row with `installments_left > 0` is copied with the count **decremented by 1**; a row already at `1` is treated as the final installment and is **not** carried forward again, so the item silently stops appearing in future periods once paid off. The underlying `categories` entry (e.g. "Iphone") isn't touched — the leaf still exists in the tree for manual re-use, it just has no transactions once installments run out.
 - **Ticks (`✓`)**: per-transaction `checked` flag (toggle with `Ctrl+T`). A tree node shows a green ✓ when **all** of its transactions are checked (propagates leaf → group → account). The top bar shows `Checked X of Y`.
