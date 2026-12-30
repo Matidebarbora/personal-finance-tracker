@@ -19,12 +19,15 @@ def period_for_date(date_str: str) -> str:
         return f"{y}-{m:02d}"
     return f"{d.year}-{d.month:02d}"
 
+def period_window(period: str):
+    """(first day, last day) of a period's statement window, as ISO dates."""
+    y, m = map(int, period.split("-"))
+    py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
+    return date(py, pm, STATEMENT_CLOSE_DAY + 1).isoformat(), date(y, m, STATEMENT_CLOSE_DAY).isoformat()
+
 def period_range_label(period: str) -> str:
     """Human label for a period's statement window, e.g. '25 May - 24 Jun'."""
-    y, m = map(int, period.split("-"))
-    end = date(y, m, STATEMENT_CLOSE_DAY)
-    py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
-    start = date(py, pm, STATEMENT_CLOSE_DAY + 1)
+    start, end = (date.fromisoformat(d) for d in period_window(period))
     return f"{start.strftime('%d %b')} - {end.strftime('%d %b')}"
 
 def get_current_period():
@@ -115,6 +118,10 @@ def update_transaction(tx_id, period, account, tx_type, category, description, a
     with sqlite3.connect(DB_NAME) as conn:
         conn.execute("UPDATE transactions SET period=?, account=?, type=?, category=?, description=?, amount=?, status=?, note=?, date=?, installments_left=? WHERE id=?",
                      (period, account, tx_type, category, description, amount, status, note, tx_date, installments_left, tx_id))
+
+def transaction_exists(tx_id):
+    with sqlite3.connect(DB_NAME) as conn:
+        return conn.execute("SELECT 1 FROM transactions WHERE id = ?", (tx_id,)).fetchone() is not None
 
 def delete_transaction(tx_id):
     with sqlite3.connect(DB_NAME) as conn:
@@ -233,7 +240,7 @@ def compute_balances(period, txs=None):
     current_bcc = compute_current_bcc(txs)
     funds = current_bcc + income_unpaid
     return {"current_bcc": current_bcc, "income_unpaid": income_unpaid, "funds": funds,
-            "tcn": tcn, "tci": tci, "cc_unpaid": cc_unpaid,
+            "tcn": tcn, "tci": tci, "cc_unpaid": cc_unpaid, "committed": tcn + tci + cc_unpaid,
             "real_expected": funds - tcn - tci - cc_unpaid}
 
 def window_totals(txs, net=False):

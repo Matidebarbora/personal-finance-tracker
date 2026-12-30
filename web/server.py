@@ -1,0 +1,165 @@
+"""Local web API for the wallet. All money rules live in core.py; this only shapes them as JSON.
+
+Run: .venv/bin/python web/server.py   (WALLET_DB=/path/to/other.db to use another database)
+"""
+import os
+import sys
+from datetime import date
+from typing import Literal
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from fastapi import FastAPI, HTTPException, Path, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+
+import core
+
+core.DB_NAME = os.environ.get("WALLET_DB", os.path.join(ROOT, "finances.db"))
+
+app = FastAPI(title="Wallet")
+# Local app with personal data: refuse other host names (DNS rebinding) ...
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+@app.middleware("http")
+async def require_app_header(request: Request, call_next):
+    # ... and writes without our header, which other websites can't send (no CORS is configured).
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-wallet") != "1":
+        return JSONResponse({"detail": "Missing X-Wallet header"}, status_code=403)
+    return await call_next(request)
+
+
+PERIOD = Path(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+class TransactionIn(BaseModel):
+    acc: Literal["CC", "TCN", "TCI"]
+    type: Literal["Income", "Expense"]
+    cat: str = Field(min_length=1)
+    desc: str = Field(min_length=1)
+    amt: float = Field(allow_inf_nan=False)
+    status: Literal["Paid", "Unpaid"]
+    date: str
+    note: str = ""
+    installments_left: int = Field(default=0, ge=0)
+
+    @field_validator("date")
+    @classmethod
+    def iso_date(cls, value):
+        date.fromisoformat(value)
+        if len(value) != 10:
+            raise ValueError("date must be YYYY-MM-DD")
+        return value
+
+
+def as_dict(tx):
+    keys = ("id", "period", "acc", "type", "cat", "desc", "amt", "status", "note", "checked", "date",
+            "installments_left")
+    return dict(zip(keys, tx))
+
+
+def node(key, name, level, txs, net=False, **extra):
+    actual, expected = core.window_totals(txs, net=net)
+    return {"key": key, "name": name, "level": level, "ids": [t[0] for t in txs],
+            "actual": actual, "expected": expected,
+            "checked": bool(txs) and all(t[9] for t in txs), **extra}
+
+
+def build_tree(txs):
+    """Account > category > item. A category with a single item is shown as one row."""
+    categories = core.get_categories()
+    tree = [node("all", "Todo", 0, txs, net=True)]
+    for acc, acc_name in core.ACCOUNT_NAMES.items():
+        acc_txs = [t for t in txs if t[2] == acc]
+        tree.append(node(acc, acc_name, 0, acc_txs, net=True))
+        for cat in sorted({c[3] for c in categories if c[1] == acc}):
+            items = sorted((c for c in categories if c[1] == acc and c[3] == cat), key=lambda c: c[4])
+            cat_txs = [t for t in acc_txs if t[4] == cat]
+            tree.append(node(f"{acc}/{cat}", cat, 1, cat_txs))
+            if len(items) > 1:
+                for c in items:
+                    tree.append(node(f"{acc}/{cat}/{c[0]}", c[4], 2, [t for t in cat_txs if t[5] == c[4]]))
+    return tree
+
+
+def period_payload(period):
+    txs = core.get_transactions(period)
+    return {
+        "period": period,
+        "window": core.period_window(period),
+        "balances": core.compute_balances(period, txs),
+        "checked": sum(1 for t in txs if t[9]),
+        "tree": build_tree(txs),
+        "transactions": [as_dict(t) for t in sorted(txs, key=lambda t: (t[10] or "", t[0]))],
+    }
+
+
+def require_transaction(tx_id):
+    if not core.transaction_exists(tx_id):
+        raise HTTPException(404, "Transaction not found")
+
+
+@app.get("/api/meta")
+def meta():
+    return {"periods": core.get_periods(), "current": core.get_current_period(),
+            "accounts": core.ACCOUNT_NAMES,
+            "items": [dict(zip(("id", "acc", "type", "cat", "desc"), c)) for c in core.get_categories()]}
+
+
+@app.get("/api/period/{period}")
+def read_period(period: str = PERIOD):
+    return period_payload(period)
+
+
+@app.post("/api/period/{period}/open")
+def open_period(period: str = PERIOD):
+    """Same as landing on a month in the TUI: an empty one is filled from the previous one."""
+    core.carry_forward_period(period)
+    return period_payload(period)
+
+
+@app.post("/api/transactions")
+def create_transaction(tx: TransactionIn):
+    return {"period": core.save_transaction({"id": None, **tx.model_dump()})}
+
+
+@app.put("/api/transactions/{tx_id}")
+def edit_transaction(tx_id: int, tx: TransactionIn):
+    require_transaction(tx_id)
+    return {"period": core.save_transaction({"id": tx_id, **tx.model_dump()})}
+
+
+@app.delete("/api/transactions/{tx_id}")
+def remove_transaction(tx_id: int):
+    require_transaction(tx_id)
+    core.delete_transaction(tx_id)
+    return {}
+
+
+@app.post("/api/transactions/{tx_id}/toggle-paid")
+def toggle_paid(tx_id: int):
+    require_transaction(tx_id)
+    core.toggle_transaction_status(tx_id)
+    return {}
+
+
+@app.post("/api/transactions/{tx_id}/toggle-checked")
+def toggle_checked(tx_id: int):
+    require_transaction(tx_id)
+    core.toggle_transaction_checked(tx_id)
+    return {}
+
+
+DIST = os.path.join(ROOT, "web", "frontend", "dist")
+if os.path.isdir(DIST):
+    app.mount("/", StaticFiles(directory=DIST, html=True))
+
+if __name__ == "__main__":
+    import uvicorn
+
+    core.init_db()
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8765")))

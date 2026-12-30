@@ -17,6 +17,17 @@ python3 app.py
   ```
   This catches CSS/theme/mount errors without a real terminal. Color fidelity needs a truecolor terminal (iTerm2, etc.).
 
+## Web app
+
+FastAPI (`web/server.py`) + React/Vite (`web/frontend/`), local only (127.0.0.1:8765). Python deps live in `.venv` (`requirements.txt`).
+
+```bash
+(cd web/frontend && npm install && npm run build)   # after changing the frontend
+.venv/bin/python web/server.py                      # then open http://127.0.0.1:8765
+```
+
+`WALLET_DB=/path/copy.db` points it at another database (use a copy when testing). Writes require the `X-Wallet` header and only localhost host names are accepted. API tests: `.venv/bin/python -m unittest discover -s tests`. The web app has Movimientos only; the dashboard and tree editing (new/rename/delete items) are still TUI-only.
+
 ## Architecture
 
 - **`core.py`** — business rules and data access, no UI imports: periods, SQLite functions (each opens its own connection), carry-forward, `save_transaction`, `compute_balances`, `window_totals`, group summaries. Any new interface goes through this module; don't compute money figures in UI code.
