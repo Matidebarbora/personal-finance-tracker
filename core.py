@@ -305,3 +305,41 @@ def get_group_summaries(period):
                 "expected": sum(tx[6] for tx in cat_txs),
             })
     return summaries
+
+# --- Dashboard aggregations ---
+def is_spending(tx):
+    """An expense that counts as spending. Card payments ('Pago TC ...') don't: the
+    purchases they settle are already counted on the card itself."""
+    return tx[3] == 'Expense' and not tx[5].startswith('Pago TC')
+
+def balance_steps(b):
+    """The path from CURRENT BCC to REAL EXPECTED as (label, from, to) bars."""
+    steps = [{"label": "Saldo actual", "from": 0, "to": b["current_bcc"], "kind": "start"}]
+    running = b["current_bcc"]
+    for label, delta in (("Ingresos pendientes", b["income_unpaid"]), ("Tarjeta nacional", -b["tcn"]),
+                         ("Tarjeta internacional", -b["tci"]), ("Egresos pendientes", -b["cc_unpaid"])):
+        steps.append({"label": label, "from": running, "to": running + delta, "kind": "up" if delta >= 0 else "down"})
+        running += delta
+    steps.append({"label": "Real esperado", "from": 0, "to": b["real_expected"], "kind": "end"})
+    return steps
+
+def spending_by_period(last_period, count=8):
+    """(period, total) for up to `count` periods with data, ending at last_period."""
+    periods = [p for p in get_periods() if p <= last_period]
+    totals = [(p, get_transactions(p)) for p in periods]
+    return [(p, sum(tx[6] for tx in txs if is_spending(tx))) for p, txs in totals if txs][-count:]
+
+def spending_by_category(txs, top=5):
+    """(category, total), largest first; everything past `top` is grouped as 'Otros'."""
+    totals = {}
+    for tx in txs:
+        if is_spending(tx):
+            totals[tx[4]] = totals.get(tx[4], 0) + tx[6]
+    ranked = sorted(totals.items(), key=lambda item: -item[1])
+    rest = sum(amount for _, amount in ranked[top:])
+    return ranked[:top] + ([("Otros", rest)] if rest else [])
+
+def pending_installments(txs):
+    """Purchases with installments left; `left` includes this period's one."""
+    return [{"desc": tx[5], "left": tx[11], "amount": tx[6], "total": tx[6] * tx[11]}
+            for tx in txs if tx[11] > 0]

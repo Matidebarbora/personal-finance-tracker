@@ -67,3 +67,17 @@ label input, label select { font-size: 14px; }
   .layout { grid-template-columns: 1fr; }
   nav { position: static; height: auto; max-height: 300px; border-right: 0; border-bottom: 1px solid var(--line); }
 }
+.node.screen { min-height: 40px; }
+.dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 16px; align-items: start; }
+.panel { padding: 20px; min-width: 0; }
+.panel.wide { grid-column: 1 / -1; }
+.panel h2 { margin: 0 0 14px; font-size: 16px; }
+.donut { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: center; }
+.donut ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.donut li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; }
+.group-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: end; padding: 8px 0; }
+.group-row .bar { grid-column: 1 / -1; grid-row: 2; }
+.bar { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.bar div { height: 100%; background: var(--acc); }
+.installment { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }

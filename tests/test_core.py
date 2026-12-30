@@ -137,6 +137,36 @@ class SaveTests(DBTest):
         self.assertEqual(sorted(t[5] for t in core.get_transactions("2027-01")), ["Compra", "Enel"])
 
 
+class DashboardTests(DBTest):
+    def test_card_payments_are_not_spending(self):
+        self.add("Compra", 60)
+        self.add("Pago TC Nacional", 500, acc="CC", cat="Egresos")
+        txs = core.get_transactions("2026-12")
+        self.assertEqual(core.spending_by_category(txs), [("Cuentas Fijas", 60)])
+        self.assertEqual(core.spending_by_period("2026-12"), [("2026-12", 60)])
+        self.assertEqual(core.spending_by_period("2026-11"), [])
+
+    def test_small_categories_are_grouped(self):
+        for n in range(1, 5):
+            self.add(f"c{n}", n, cat=f"C{n}")
+        txs = core.get_transactions("2026-12")
+        self.assertEqual(core.spending_by_category(txs, top=2), [("C4", 4), ("C3", 3), ("Otros", 3)])
+
+    def test_steps_end_at_real_expected(self):
+        self.add("Sueldo", 1000, acc="CC", kind="Income", status="Paid")
+        self.add("Bono", 200, acc="CC", kind="Income")
+        self.add("Compra", 1500)
+        b = core.compute_balances("2026-12")
+        steps = core.balance_steps(b)
+        self.assertEqual(steps[-2]["to"], b["real_expected"])
+        self.assertEqual((steps[-1]["to"], b["real_expected"]), (-300, -300))
+
+    def test_installments(self):
+        self.add("Iphone", 50, installments=3)
+        [item] = core.pending_installments(core.get_transactions("2026-12"))
+        self.assertEqual((item["left"], item["total"]), (3, 150))
+
+
 class CategoryTests(DBTest):
     def test_renaming_a_group_renames_its_history(self):
         core.add_category("TCN", "Expense", "Cuentas Fijas", "Enel")

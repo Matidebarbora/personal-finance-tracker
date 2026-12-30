@@ -115,6 +115,19 @@ def read_period(period: str = PERIOD):
     return period_payload(period)
 
 
+@app.get("/api/period/{period}/dashboard")
+def dashboard(period: str = PERIOD):
+    txs = core.get_transactions(period)
+    return {
+        "steps": core.balance_steps(core.compute_balances(period, txs)),
+        "months": [{"period": p, "total": total} for p, total in core.spending_by_period(period)],
+        "categories": [{"name": n, "total": total} for n, total in core.spending_by_category(txs)],
+        "groups": [{**g, "account": core.ACCOUNT_NAMES[g["account"]]}
+                   for g in core.get_group_summaries(period) if g["expected"]],
+        "installments": core.pending_installments(txs),
+    }
+
+
 @app.post("/api/period/{period}/open")
 def open_period(period: str = PERIOD):
     """Same as landing on a month in the TUI: an empty one is filled from the previous one."""

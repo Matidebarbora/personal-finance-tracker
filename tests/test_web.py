@@ -53,6 +53,14 @@ class ApiTests(unittest.TestCase):
         opened = self.api.post("/api/period/2027-01/open").json()
         self.assertEqual([t["desc"] for t in opened["transactions"]], ["Enel"])
 
+    def test_dashboard(self):
+        self.api.post("/api/transactions", json={**TX, "installments_left": 2})
+        d = self.api.get("/api/period/2026-12/dashboard").json()
+        self.assertEqual(d["steps"][-1]["to"], -100)
+        self.assertEqual(d["categories"], [{"name": "Cuentas Fijas", "total": 100}])
+        self.assertEqual(d["months"], [{"period": "2026-12", "total": 100}])
+        self.assertEqual(d["installments"][0]["total"], 200)
+
     def test_rejects_bad_input(self):
         self.assertEqual(self.api.post("/api/transactions", json={**TX, "date": "mañana"}).status_code, 422)
         self.assertEqual(self.api.get("/api/period/2026-13").status_code, 422)

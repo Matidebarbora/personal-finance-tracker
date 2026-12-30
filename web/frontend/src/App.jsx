@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, money } from "./api.js";
+import Dashboard from "./Dashboard.jsx";
 import TransactionDialog, { ConfirmDialog } from "./Dialogs.jsx";
 
 const shortDate = (iso) =>
@@ -23,6 +24,10 @@ function useTheme() {
 
 export default function App() {
   const [theme, setTheme] = useTheme();
+  const [view, setView] = useState(() => (location.hash === "#dashboard" ? "dashboard" : "movements"));
+  useEffect(() => {
+    history.replaceState(null, "", view === "dashboard" ? "#dashboard" : " ");
+  }, [view]);
   const [meta, setMeta] = useState(null);
   const [period, setPeriod] = useState(null);
   const [data, setData] = useState(null);
@@ -72,8 +77,13 @@ export default function App() {
             </button>
           ))}
         </div>
-        <div className="section">Cuentas y grupos</div>
-        {data.tree.map((n) => (
+        {[["movements", "Movimientos"], ["dashboard", "Dashboard"]].map(([value, label]) => (
+          <button key={value} className="node screen" aria-current={view === value} onClick={() => setView(value)}>
+            {label}
+          </button>
+        ))}
+        {view === "movements" && <div className="section">Cuentas y grupos</div>}
+        {view === "movements" && data.tree.map((n) => (
           <button
             key={n.key}
             className={`node level-${n.level}`}
@@ -112,9 +122,11 @@ export default function App() {
             >
               ›
             </button>
-            <button className="primary" onClick={() => setEditing({})}>
-              + Agregar movimiento
-            </button>
+            {view === "movements" && (
+              <button className="primary" onClick={() => setEditing({})}>
+                + Agregar movimiento
+              </button>
+            )}
           </div>
         </header>
 
@@ -124,79 +136,85 @@ export default function App() {
           </p>
         )}
 
-        <section className="kpis">
-          <Kpi label="Saldo actual" value={b.current_bcc} note="Solo lo ya pagado" />
-          <Kpi label="Ingresos pendientes" value={b.income_unpaid} note="Por recibir" />
-          <Kpi
-            label="Comprometido"
-            value={b.committed}
-            tone="warn"
-            note={`Nacional ${money(b.tcn)} · Internac. ${money(b.tci)} · Egresos ${money(b.cc_unpaid)}`}
-          />
-          <Kpi
-            label="Real esperado"
-            value={b.real_expected}
-            tone={b.real_expected < 0 ? "neg" : "pos"}
-            note={b.real_expected < 0 ? "⚠ Usarías el sueldo siguiente" : "Al cierre del período"}
-          />
-        </section>
+        {view === "dashboard" ? (
+          <Dashboard data={data} theme={theme} monthName={monthName} />
+        ) : (
+          <>
+            <section className="kpis">
+              <Kpi label="Saldo actual" value={b.current_bcc} note="Solo lo ya pagado" />
+              <Kpi label="Ingresos pendientes" value={b.income_unpaid} note="Por recibir" />
+              <Kpi
+                label="Comprometido"
+                value={b.committed}
+                tone="warn"
+                note={`Nacional ${money(b.tcn)} · Internac. ${money(b.tci)} · Egresos ${money(b.cc_unpaid)}`}
+              />
+              <Kpi
+                label="Real esperado"
+                value={b.real_expected}
+                tone={b.real_expected < 0 ? "neg" : "pos"}
+                note={b.real_expected < 0 ? "⚠ Usarías el sueldo siguiente" : "Al cierre del período"}
+              />
+            </section>
 
-        <div className="summary">
-          <strong>{selected.name}</strong> — Actual {money(selected.actual)} / Esperado {money(selected.expected)}
-        </div>
+            <div className="summary">
+              <strong>{selected.name}</strong> — Actual {money(selected.actual)} / Esperado {money(selected.expected)}
+            </div>
 
-        <div className="card table">
-          <table>
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Descripción</th>
-                <th>Estado</th>
-                <th className="num">Monto</th>
-                <th>Revisado</th>
-                <th>
-                  <span className="sr">Acciones</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((t) => (
-                <tr key={t.id}>
-                  <td className="muted nowrap">{shortDate(t.date)}</td>
-                  <td>
-                    {t.desc}
-                    <div className="muted small">
-                      {[meta.accounts[t.acc], t.cat, t.note, t.installments_left ? `cuotas: ${t.installments_left}` : ""].filter(Boolean).join(" · ")}
-                    </div>
-                  </td>
-                  <td>
-                    <button
-                      className={`pill ${t.status === "Paid" ? "pos" : "warn"}`}
-                      title="Cambiar estado"
-                      onClick={() => act(`/transactions/${t.id}/toggle-paid`)}
-                    >
-                      {t.status === "Paid" ? "Pagado" : "Pendiente"}
-                    </button>
-                  </td>
-                  <td className={`num ${t.type === "Income" ? (t.amt < 0 ? "neg" : "pos") : ""}`}>{money(t.amt)}</td>
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={`Revisado: ${t.desc}`}
-                      checked={!!t.checked}
-                      onChange={() => act(`/transactions/${t.id}/toggle-checked`)}
-                    />
-                  </td>
-                  <td className="row-actions">
-                    <button aria-label={`Editar ${t.desc}`} title="Editar" onClick={() => setEditing(t)}>✎</button>
-                    <button aria-label={`Eliminar ${t.desc}`} title="Eliminar" onClick={() => setDeleting(t)}>✕</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!rows.length && <p className="muted empty">No hay movimientos aquí.</p>}
-        </div>
+            <div className="card table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Descripción</th>
+                    <th>Estado</th>
+                    <th className="num">Monto</th>
+                    <th>Revisado</th>
+                    <th>
+                      <span className="sr">Acciones</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((t) => (
+                    <tr key={t.id}>
+                      <td className="muted nowrap">{shortDate(t.date)}</td>
+                      <td>
+                        {t.desc}
+                        <div className="muted small">
+                          {[meta.accounts[t.acc], t.cat, t.note, t.installments_left ? `cuotas: ${t.installments_left}` : ""].filter(Boolean).join(" · ")}
+                        </div>
+                      </td>
+                      <td>
+                        <button
+                          className={`pill ${t.status === "Paid" ? "pos" : "warn"}`}
+                          title="Cambiar estado"
+                          onClick={() => act(`/transactions/${t.id}/toggle-paid`)}
+                        >
+                          {t.status === "Paid" ? "Pagado" : "Pendiente"}
+                        </button>
+                      </td>
+                      <td className={`num ${t.type === "Income" ? (t.amt < 0 ? "neg" : "pos") : ""}`}>{money(t.amt)}</td>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Revisado: ${t.desc}`}
+                          checked={!!t.checked}
+                          onChange={() => act(`/transactions/${t.id}/toggle-checked`)}
+                        />
+                      </td>
+                      <td className="row-actions">
+                        <button aria-label={`Editar ${t.desc}`} title="Editar" onClick={() => setEditing(t)}>✎</button>
+                        <button aria-label={`Eliminar ${t.desc}`} title="Eliminar" onClick={() => setDeleting(t)}>✕</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!rows.length && <p className="muted empty">No hay movimientos aquí.</p>}
+            </div>
+          </>
+        )}
       </main>
 
       {editing && (
