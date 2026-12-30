@@ -343,3 +343,12 @@ def pending_installments(txs):
     """Purchases with installments left; `left` includes this period's one."""
     return [{"desc": tx[5], "left": tx[11], "amount": tx[6], "total": tx[6] * tx[11]}
             for tx in txs if tx[11] > 0]
+
+# --- Names the rules depend on ---
+def is_protected_group(account, category):
+    """CC 'Egresos' feeds EGRESOS CC UNPAID in REAL EXPECTED."""
+    return (account, category) == ("CC", "Egresos")
+
+def is_protected_item(description):
+    """Carry-forward looks for 'Saldo Mes Anterior'; spending totals skip 'Pago TC ...'."""
+    return description == "Saldo Mes Anterior" or description.startswith("Pago TC")

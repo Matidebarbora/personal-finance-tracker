@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, money } from "./api.js";
 import Dashboard from "./Dashboard.jsx";
-import TransactionDialog, { ConfirmDialog } from "./Dialogs.jsx";
+import TransactionDialog, { ConfirmDialog, ItemDialog, NameDialog } from "./Dialogs.jsx";
 
 const shortDate = (iso) =>
   iso ? new Date(iso + "T12:00:00").toLocaleDateString("es-CL", { day: "2-digit", month: "short" }) : "";
@@ -33,7 +33,10 @@ export default function App() {
   const [data, setData] = useState(null);
   const [filter, setFilter] = useState("all");
   const [editing, setEditing] = useState(null); // transaction, or {} for a new one
-  const [deleting, setDeleting] = useState(null);
+  const [confirm, setConfirm] = useState(null); // { text, run }
+  const [naming, setNaming] = useState(null); // { title, initial, save }
+  const [addingItem, setAddingItem] = useState(false);
+  const [picked, setPicked] = useState(() => new Set());
   const [error, setError] = useState("");
 
   const fail = (e) => setError(e.message);
@@ -44,6 +47,8 @@ export default function App() {
       setPeriod(m.current);
     }, fail);
   }, []);
+
+  useEffect(() => setPicked(new Set()), [period, filter]);
 
   useEffect(() => {
     if (!period) return;
@@ -66,6 +71,57 @@ export default function App() {
   const rows = data.transactions.filter((t) => ids.has(t.id));
   const b = data.balances;
 
+  // Ids still on screen: a row deleted one by one must not stay selected.
+  const chosen = rows.filter((t) => picked.has(t.id)).map((t) => t.id);
+  const pick = (id) => {
+    const next = new Set(picked);
+    next.has(id) ? next.delete(id) : next.add(id);
+    setPicked(next);
+  };
+
+  const refreshTree = () => Promise.all([api("/meta").then(setMeta), reload()]).catch(fail);
+
+  // Sidebar selection: "all", "CC", "CC/Group" or "CC/Group/itemId".
+  const [selAcc, selCat, selItem] = selected.key === "all" ? [] : selected.key.split("/");
+  const groupItems = meta.items.filter((i) => i.acc === selAcc && i.cat === selCat);
+  const item = selItem ? groupItems.find((i) => String(i.id) === selItem) : null;
+
+  const rename = () =>
+    setNaming({
+      title: item ? "Renombrar ítem" : "Renombrar grupo",
+      initial: item ? item.desc : selCat,
+      save: async (name) => {
+        if (item) await api(`/items/${item.id}`, "PATCH", { name });
+        else {
+          await api("/groups/rename", "POST", { acc: selAcc, cat: selCat, name });
+          setFilter(`${selAcc}/${name}`);
+        }
+        setNaming(null);
+        await refreshTree();
+      },
+    });
+
+  const removeNode = () =>
+    setConfirm({
+      text: `¿Quitar ${item ? "el ítem" : "el grupo"} “${item ? item.desc : selCat}” del árbol? Sus movimientos se conservan.`,
+      run: async () => {
+        if (item) await api(`/items/${item.id}`, "DELETE");
+        else await api("/groups/delete", "POST", { acc: selAcc, cat: selCat });
+        setFilter("all");
+        await refreshTree();
+      },
+    });
+
+  const removePicked = () =>
+    setConfirm({
+      text: `¿Eliminar ${chosen.length === 1 ? "1 movimiento" : `${chosen.length} movimientos`}? No se puede deshacer.`,
+      run: async () => {
+        await api("/transactions/delete", "POST", { ids: chosen });
+        setPicked(new Set());
+        await reload();
+      },
+    });
+
   return (
     <div className="layout">
       <nav aria-label="Principal">
@@ -82,7 +138,20 @@ export default function App() {
             {label}
           </button>
         ))}
-        {view === "movements" && <div className="section">Cuentas y grupos</div>}
+        {view === "movements" && (
+          <>
+            <div className="section">Cuentas y grupos</div>
+            <div className="tree-tools">
+              <button onClick={() => setAddingItem(true)}>+ Ítem</button>
+              <button onClick={rename} disabled={!selCat}>
+                Renombrar
+              </button>
+              <button onClick={removeNode} disabled={!selCat}>
+                Quitar
+              </button>
+            </div>
+          </>
+        )}
         {view === "movements" && data.tree.map((n) => (
           <button
             key={n.key}
@@ -161,10 +230,28 @@ export default function App() {
               <strong>{selected.name}</strong> — Actual {money(selected.actual)} / Esperado {money(selected.expected)}
             </div>
 
+            {chosen.length > 0 && (
+              <div className="bulk">
+                <span>{chosen.length === 1 ? "1 seleccionado" : `${chosen.length} seleccionados`}</span>
+                <button onClick={() => setPicked(new Set())}>Quitar selección</button>
+                <button className="danger" onClick={removePicked}>
+                  Eliminar
+                </button>
+              </div>
+            )}
+
             <div className="card table">
               <table>
                 <thead>
                   <tr>
+                    <th>
+                      <input
+                        type="checkbox"
+                        aria-label="Seleccionar todos"
+                        checked={rows.length > 0 && chosen.length === rows.length}
+                        onChange={() => setPicked(new Set(chosen.length === rows.length ? [] : rows.map((t) => t.id)))}
+                      />
+                    </th>
                     <th>Fecha</th>
                     <th>Descripción</th>
                     <th>Estado</th>
@@ -178,6 +265,15 @@ export default function App() {
                 <tbody>
                   {rows.map((t) => (
                     <tr key={t.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          className="select"
+                          aria-label={`Seleccionar ${t.desc}`}
+                          checked={picked.has(t.id)}
+                          onChange={() => pick(t.id)}
+                        />
+                      </td>
                       <td className="muted nowrap">{shortDate(t.date)}</td>
                       <td>
                         {t.desc}
@@ -198,6 +294,7 @@ export default function App() {
                       <td>
                         <input
                           type="checkbox"
+                          className="reviewed"
                           aria-label={`Revisado: ${t.desc}`}
                           checked={!!t.checked}
                           onChange={() => act(`/transactions/${t.id}/toggle-checked`)}
@@ -205,7 +302,7 @@ export default function App() {
                       </td>
                       <td className="row-actions">
                         <button aria-label={`Editar ${t.desc}`} title="Editar" onClick={() => setEditing(t)}>✎</button>
-                        <button aria-label={`Eliminar ${t.desc}`} title="Eliminar" onClick={() => setDeleting(t)}>✕</button>
+                        <button aria-label={`Eliminar ${t.desc}`} title="Eliminar" onClick={() => setConfirm({ text: `¿Eliminar “${t.desc}” por ${money(t.amt)}?`, run: () => act(`/transactions/${t.id}`, "DELETE") })}>✕</button>
                       </td>
                     </tr>
                   ))}
@@ -231,13 +328,27 @@ export default function App() {
           }}
         />
       )}
-      {deleting && (
+      {confirm && (
         <ConfirmDialog
-          text={`¿Eliminar “${deleting.desc}” por ${money(deleting.amt)}?`}
-          onCancel={() => setDeleting(null)}
+          text={confirm.text}
+          onCancel={() => setConfirm(null)}
           onConfirm={() => {
-            act(`/transactions/${deleting.id}`, "DELETE");
-            setDeleting(null);
+            setConfirm(null);
+            Promise.resolve(confirm.run()).catch(fail);
+          }}
+        />
+      )}
+      {naming && (
+        <NameDialog title={naming.title} initial={naming.initial} onSave={naming.save} onClose={() => setNaming(null)} />
+      )}
+      {addingItem && (
+        <ItemDialog
+          meta={meta}
+          defaults={{ acc: selAcc, cat: selCat }}
+          onClose={() => setAddingItem(false)}
+          onSaved={() => {
+            setAddingItem(false);
+            refreshTree();
           }}
         />
       )}

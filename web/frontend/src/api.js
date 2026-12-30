@@ -4,7 +4,10 @@ export async function api(path, method = "GET", body) {
     headers: { "X-Wallet": "1", ...(body && { "Content-Type": "application/json" }) },
     body: body && JSON.stringify(body),
   });
-  if (!res.ok) throw new Error((await res.text()) || res.statusText);
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => null))?.detail;
+    throw new Error(typeof detail === "string" ? detail : "No se pudo completar la acción.");
+  }
   return res.json();
 }
 

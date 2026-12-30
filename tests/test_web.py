@@ -53,6 +53,43 @@ class ApiTests(unittest.TestCase):
         opened = self.api.post("/api/period/2027-01/open").json()
         self.assertEqual([t["desc"] for t in opened["transactions"]], ["Enel"])
 
+    def items(self):
+        return {(i["cat"], i["desc"]): i["id"] for i in self.api.get("/api/meta").json()["items"]}
+
+    def test_edit_tree(self):
+        new = {"acc": "TCN", "type": "Expense", "cat": "Cuentas Fijas", "desc": "Agua"}
+        self.assertEqual(self.api.post("/api/items", json=new).status_code, 200)
+        self.assertEqual(self.api.post("/api/items", json=new).status_code, 409)
+        self.assertEqual(self.api.post("/api/items", json={**new, "desc": "  "}).status_code, 422)
+        self.api.post("/api/transactions", json=TX)
+        enel = self.items()[("Cuentas Fijas", "Enel")]
+        self.assertEqual(self.api.patch(f"/api/items/{enel}", json={"name": "Agua"}).status_code, 409)
+        self.api.patch(f"/api/items/{enel}", json={"name": "Luz"})
+        self.api.post("/api/groups/rename", json={"acc": "TCN", "cat": "Cuentas Fijas", "name": "Casa"})
+        tx = self.period()["transactions"][0]
+        self.assertEqual((tx["cat"], tx["desc"]), ("Casa", "Luz"))
+        self.api.delete(f"/api/items/{enel}")
+        self.assertEqual(list(self.items()), [("Casa", "Agua")])
+        self.api.post("/api/groups/delete", json={"acc": "TCN", "cat": "Casa"})
+        self.assertEqual(self.items(), {})
+        self.assertEqual(len(self.period()["transactions"]), 1)  # history is kept
+
+    def test_names_used_by_rules_are_protected(self):
+        core.add_category("CC", "Income", "Ingresos", "Saldo Mes Anterior")
+        core.add_category("CC", "Expense", "Egresos", "Pago TC Nacional")
+        for item_id in (self.items()[("Ingresos", "Saldo Mes Anterior")], self.items()[("Egresos", "Pago TC Nacional")]):
+            self.assertEqual(self.api.patch(f"/api/items/{item_id}", json={"name": "X"}).status_code, 409)
+        r = self.api.post("/api/groups/rename", json={"acc": "CC", "cat": "Egresos", "name": "X"})
+        self.assertEqual(r.status_code, 409)
+
+    def test_bulk_delete(self):
+        for _ in range(3):
+            self.api.post("/api/transactions", json=TX)
+        ids = [t["id"] for t in self.period()["transactions"]]
+        self.api.post("/api/transactions/delete", json={"ids": ids[:2]})
+        self.assertEqual([t["id"] for t in self.period()["transactions"]], ids[2:])
+        self.assertEqual(self.api.post("/api/transactions/delete", json={"ids": []}).status_code, 422)
+
     def test_dashboard(self):
         self.api.post("/api/transactions", json={**TX, "installments_left": 2})
         d = self.api.get("/api/period/2026-12/dashboard").json()

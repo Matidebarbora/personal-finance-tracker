@@ -5,7 +5,7 @@ Run: .venv/bin/python web/server.py   (WALLET_DB=/path/to/other.db to use anothe
 import os
 import sys
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Path, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 import core
 
@@ -96,6 +96,104 @@ def period_payload(period):
         "tree": build_tree(txs),
         "transactions": [as_dict(t) for t in sorted(txs, key=lambda t: (t[10] or "", t[0]))],
     }
+
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+
+class ItemIn(BaseModel):
+    acc: Literal["CC", "TCN", "TCI"]
+    type: Literal["Income", "Expense"]
+    cat: Name
+    desc: Name
+
+
+class ItemName(BaseModel):
+    name: Name
+
+
+class GroupRef(BaseModel):
+    acc: Literal["CC", "TCN", "TCI"]
+    cat: str
+
+
+class GroupName(GroupRef):
+    name: Name
+
+
+class Ids(BaseModel):
+    ids: list[int] = Field(min_length=1)
+
+
+def find_item(item_id):
+    for c in core.get_categories():
+        if c[0] == item_id:
+            return dict(zip(("id", "acc", "type", "cat", "desc"), c))
+    raise HTTPException(404, "El ítem no existe")
+
+
+def group_items(acc, cat):
+    items = [c for c in core.get_categories() if c[1] == acc and c[3] == cat]
+    if not items:
+        raise HTTPException(404, "El grupo no existe")
+    return items
+
+
+def refuse_duplicate(acc, cat, desc):
+    if any(c[1] == acc and c[3] == cat and c[4] == desc for c in core.get_categories()):
+        raise HTTPException(409, "Ya existe un ítem con ese nombre en el grupo")
+
+
+@app.post("/api/items")
+def create_item(item: ItemIn):
+    refuse_duplicate(item.acc, item.cat, item.desc)
+    core.add_category(item.acc, item.type, item.cat, item.desc)
+    return {}
+
+
+@app.patch("/api/items/{item_id}")
+def rename_item(item_id: int, body: ItemName):
+    item = find_item(item_id)
+    if body.name == item["desc"]:
+        return {}
+    if core.is_protected_item(item["desc"]):
+        raise HTTPException(409, "Las reglas de la app dependen de este nombre; no se puede cambiar")
+    refuse_duplicate(item["acc"], item["cat"], body.name)
+    core.update_leaf_name(item_id, item["acc"], item["cat"], item["desc"], body.name)
+    return {}
+
+
+@app.delete("/api/items/{item_id}")
+def remove_item(item_id: int):
+    find_item(item_id)
+    core.delete_category(item_id)
+    return {}
+
+
+@app.post("/api/groups/rename")
+def rename_group(body: GroupName):
+    group_items(body.acc, body.cat)
+    if body.name == body.cat:
+        return {}
+    if core.is_protected_group(body.acc, body.cat):
+        raise HTTPException(409, "El cálculo del real esperado depende de este nombre; no se puede cambiar")
+    if any(c[1] == body.acc and c[3] == body.name for c in core.get_categories()):
+        raise HTTPException(409, "Ya existe un grupo con ese nombre en la cuenta")
+    core.update_category_group_name(body.acc, body.cat, body.name)
+    return {}
+
+
+@app.post("/api/groups/delete")
+def remove_group(body: GroupRef):
+    group_items(body.acc, body.cat)
+    core.delete_category_group(body.acc, body.cat)
+    return {}
+
+
+@app.post("/api/transactions/delete")
+def remove_transactions(body: Ids):
+    core.delete_transactions(body.ids)
+    return {}
 
 
 def require_transaction(tx_id):

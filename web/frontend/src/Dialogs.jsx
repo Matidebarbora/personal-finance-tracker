@@ -141,3 +141,104 @@ export default function TransactionDialog({ tx, meta, defaultItem, onClose, onSa
     </Modal>
   );
 }
+
+export function NameDialog({ title, initial, onClose, onSave }) {
+  const [name, setName] = useState(initial);
+  const [error, setError] = useState("");
+  async function submit(e) {
+    e.preventDefault();
+    try {
+      await onSave(name.trim());
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form onSubmit={submit}>
+        <label>
+          Nombre
+          <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={60} autoFocus />
+        </label>
+        {error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        <div className="buttons">
+          <button type="button" onClick={onClose}>
+            Cancelar
+          </button>
+          <button className="primary">Guardar</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function ItemDialog({ meta, defaults, onClose, onSaved }) {
+  const [form, setForm] = useState({ acc: defaults.acc || "CC", type: "Expense", cat: defaults.cat || "", desc: "" });
+  const [error, setError] = useState("");
+  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
+  // An existing group keeps its type, so one group never mixes income and expenses by accident.
+  const existing = meta.items.find((i) => i.acc === form.acc && i.cat === form.cat.trim());
+  const groups = [...new Set(meta.items.filter((i) => i.acc === form.acc).map((i) => i.cat))];
+
+  async function submit(e) {
+    e.preventDefault();
+    try {
+      await api("/items", "POST", { ...form, type: existing?.type || form.type });
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  return (
+    <Modal title="Nuevo ítem" onClose={onClose}>
+      <form onSubmit={submit}>
+        <label>
+          Cuenta
+          <select value={form.acc} onChange={set("acc")}>
+            {Object.entries(meta.accounts).map(([acc, name]) => (
+              <option key={acc} value={acc}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Grupo
+          <input value={form.cat} onChange={set("cat")} list="groups" required maxLength={60} />
+          <datalist id="groups">
+            {groups.map((g) => (
+              <option key={g} value={g} />
+            ))}
+          </datalist>
+        </label>
+        <label>
+          Tipo
+          <select value={existing?.type || form.type} onChange={set("type")} disabled={!!existing}>
+            <option value="Expense">Gasto</option>
+            <option value="Income">Ingreso</option>
+          </select>
+        </label>
+        <label>
+          Nombre del ítem
+          <input value={form.desc} onChange={set("desc")} required maxLength={60} autoFocus />
+        </label>
+        {error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        <div className="buttons">
+          <button type="button" onClick={onClose}>
+            Cancelar
+          </button>
+          <button className="primary">Guardar</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

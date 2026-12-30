@@ -26,7 +26,7 @@ FastAPI (`web/server.py`) + React/Vite (`web/frontend/`), local only (127.0.0.1:
 .venv/bin/python web/server.py                      # then open http://127.0.0.1:8765
 ```
 
-`WALLET_DB=/path/copy.db` points it at another database (use a copy when testing). Writes require the `X-Wallet` header and only localhost host names are accepted. API tests: `.venv/bin/python -m unittest discover -s tests`. The web app has Movimientos and Dashboard; tree editing (new/rename/delete items) and bulk delete are still TUI-only. Dashboard aggregations live in `core.py`; "spending" excludes `Pago TC ...` rows so card purchases are not counted twice.
+`WALLET_DB=/path/copy.db` points it at another database (use a copy when testing). Writes require the `X-Wallet` header and only localhost host names are accepted. API tests: `.venv/bin/python -m unittest discover -s tests`. The web app covers everything the TUI does (Movimientos with tree editing and multi-row delete, Dashboard). It refuses to rename `Saldo Mes Anterior`, `Pago TC ...` and CC `Egresos`, which the rules match by name. Dashboard aggregations live in `core.py`; "spending" excludes `Pago TC ...` rows so card purchases are not counted twice.
 
 ## Architecture
 
