@@ -30,7 +30,10 @@ async def require_app_header(request: Request, call_next):
     # ... and writes without our header, which other websites can't send (no CORS is configured).
     if request.method not in ("GET", "HEAD") and request.headers.get("x-wallet") != "1":
         return JSONResponse({"detail": "Missing X-Wallet header"}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    # Without this the browser may reuse the old page after a rebuild.
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 PERIOD = Path(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")

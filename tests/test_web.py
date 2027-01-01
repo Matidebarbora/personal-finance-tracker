@@ -34,6 +34,9 @@ class ApiTests(unittest.TestCase):
     def period(self, p="2026-12"):
         return self.api.get(f"/api/period/{p}").json()
 
+    def test_browser_must_revalidate(self):
+        self.assertEqual(self.api.get("/api/meta").headers["cache-control"], "no-cache")
+
     def test_create_toggle_edit_delete(self):
         self.assertEqual(self.api.post("/api/transactions", json=TX).json(), {"period": "2026-12"})
         tx_id = self.period()["transactions"][0]["id"]
