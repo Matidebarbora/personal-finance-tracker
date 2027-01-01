@@ -66,7 +66,7 @@ def node(key, name, level, txs, net=False, **extra):
     actual, expected = core.window_totals(txs, net=net)
     return {"key": key, "name": name, "level": level, "ids": [t[0] for t in txs],
             "actual": actual, "expected": expected,
-            "checked": bool(txs) and all(t[9] for t in txs), **extra}
+            "checked": all(t[9] for t in txs), **extra}  # empty = reviewed
 
 
 def build_tree(txs):

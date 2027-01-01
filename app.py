@@ -507,7 +507,7 @@ class FinanceTrackerApp(App):
         for i, acc_key in enumerate(acc_order, 1):
             acc_prefix = f"{i}."
             acc_txs = [tx for tx in txs if tx[2] == acc_key]
-            acc_all_checked = bool(acc_txs) and all(tx[9] for tx in acc_txs)
+            acc_all_checked = all(tx[9] for tx in acc_txs)
             acc_base = node_base_text(acc_prefix, ACCOUNT_NAMES.get(acc_key, acc_key))
             nodes[acc_key] = tree.root.add(
                 acc_base, expand=True,
@@ -532,7 +532,7 @@ class FinanceTrackerApp(App):
                 # the item up to the account level, displayed with the category name.
                 if len(items) == 1:
                     cat_id, acc, tx_type, _, desc = items[0]
-                    promoted_checked = bool(cat_txs) and all(tx[9] for tx in cat_txs)
+                    promoted_checked = all(tx[9] for tx in cat_txs)
                     promoted_base = node_base_text(cat_prefix, cat_name)
                     promoted_node = nodes[acc_key].add_leaf(
                         promoted_base,
@@ -542,7 +542,7 @@ class FinanceTrackerApp(App):
                     records.append((promoted_node, 1, promoted_base, cat_style, promoted_checked))
                     continue
 
-                cat_all_checked = bool(cat_txs) and all(tx[9] for tx in cat_txs)
+                cat_all_checked = all(tx[9] for tx in cat_txs)
                 cat_base = node_base_text(cat_prefix, cat_name)
                 group_node = nodes[acc_key].add(
                     cat_base,
@@ -554,7 +554,7 @@ class FinanceTrackerApp(App):
                     cat_id, acc, tx_type, _, desc = item
                     leaf_prefix = f"{i}.{j}.{k}."
                     leaf_txs = [tx for tx in cat_txs if tx[5] == desc]
-                    leaf_all_checked = bool(leaf_txs) and all(tx[9] for tx in leaf_txs)
+                    leaf_all_checked = all(tx[9] for tx in leaf_txs)
                     leaf_base = node_base_text(leaf_prefix, desc)
                     leaf_node = group_node.add_leaf(
                         leaf_base,

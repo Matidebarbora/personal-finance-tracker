@@ -38,6 +38,8 @@ export default function App() {
   const [addingItem, setAddingItem] = useState(false);
   const [picked, setPicked] = useState(() => new Set());
   const [error, setError] = useState("");
+  const [collapsed, setCollapsed] = useState(() => new Set(JSON.parse(localStorage.getItem("collapsed") || "[]")));
+  useEffect(() => localStorage.setItem("collapsed", JSON.stringify([...collapsed])), [collapsed]);
 
   const fail = (e) => setError(e.message);
 
@@ -78,6 +80,21 @@ export default function App() {
     next.has(id) ? next.delete(id) : next.add(id);
     setPicked(next);
   };
+
+  const toggleNode = (key) => {
+    const next = new Set(collapsed);
+    next.has(key) ? next.delete(key) : next.add(key);
+    setCollapsed(next);
+  };
+  // The tree is a flat list: a node has children if the next one is deeper.
+  let hiddenBelow = Infinity;
+  const treeRows = data.tree.flatMap((n, i) => {
+    if (n.level > hiddenBelow) return [];
+    const parent = data.tree[i + 1]?.level > n.level;
+    const closed = parent && collapsed.has(n.key);
+    hiddenBelow = closed ? n.level : Infinity;
+    return [{ ...n, parent, closed }];
+  });
 
   const refreshTree = () => Promise.all([api("/meta").then(setMeta), reload()]).catch(fail);
 
@@ -152,16 +169,25 @@ export default function App() {
             </div>
           </>
         )}
-        {view === "movements" && data.tree.map((n) => (
-          <button
-            key={n.key}
-            className={`node level-${n.level}`}
-            aria-current={n.key === selected.key}
-            onClick={() => setFilter(n.key)}
-          >
-            <span>{n.name}</span>
-            <span className="pos">{n.checked ? "✓" : ""}</span>
-          </button>
+        {view === "movements" && treeRows.map((n) => (
+          <div key={n.key} className={`tree-row level-${n.level}`}>
+            {n.parent ? (
+              <button
+                className="chevron"
+                aria-expanded={!n.closed}
+                aria-label={`${n.closed ? "Expandir" : "Colapsar"} ${n.name}`}
+                onClick={() => toggleNode(n.key)}
+              >
+                {n.closed ? "▸" : "▾"}
+              </button>
+            ) : (
+              <span className="chevron" />
+            )}
+            <button className="node" aria-current={n.key === selected.key} onClick={() => setFilter(n.key)}>
+              <span>{n.name}</span>
+              <span className="pos">{n.checked ? "✓" : ""}</span>
+            </button>
+          </div>
         ))}
       </nav>
 
@@ -209,27 +235,6 @@ export default function App() {
           <Dashboard data={data} theme={theme} monthName={monthName} />
         ) : (
           <>
-            <section className="kpis">
-              <Kpi label="Saldo actual" value={b.current_bcc} note="Solo lo ya pagado" />
-              <Kpi label="Ingresos pendientes" value={b.income_unpaid} note="Por recibir" />
-              <Kpi
-                label="Comprometido"
-                value={b.committed}
-                tone="warn"
-                note={`Nacional ${money(b.tcn)} · Internac. ${money(b.tci)} · Egresos ${money(b.cc_unpaid)}`}
-              />
-              <Kpi
-                label="Real esperado"
-                value={b.real_expected}
-                tone={b.real_expected < 0 ? "neg" : "pos"}
-                note={b.real_expected < 0 ? "⚠ Usarías el sueldo siguiente" : "Al cierre del período"}
-              />
-            </section>
-
-            <div className="summary">
-              <strong>{selected.name}</strong> — Actual {money(selected.actual)} / Esperado {money(selected.expected)}
-            </div>
-
             {chosen.length > 0 && (
               <div className="bulk">
                 <span>{chosen.length === 1 ? "1 seleccionado" : `${chosen.length} seleccionados`}</span>
@@ -241,6 +246,13 @@ export default function App() {
             )}
 
             <div className="card table">
+              <div className="table-title">
+                <strong>{selected.name}</strong>
+                <span className="muted">
+                  {selected.key.includes("/") ? "Pagado" : "Neto pagado"} {money(selected.actual)} de{" "}
+                  {money(selected.expected)} esperado
+                </span>
+              </div>
               <table>
                 <thead>
                   <tr>
@@ -312,6 +324,24 @@ export default function App() {
             </div>
           </>
         )}
+
+        <footer aria-label="Resumen del mes">
+          <div className="footer-title">Mes</div>
+          <Total label="Saldo actual" value={b.current_bcc} note="Solo lo ya pagado" />
+          <Total label="Ingresos pendientes" value={b.income_unpaid} note="Por recibir" />
+          <Total
+            label="Comprometido"
+            value={b.committed}
+            tone="warn"
+            note={`Nac. ${money(b.tcn)} · Int. ${money(b.tci)} · Egr. ${money(b.cc_unpaid)}`}
+          />
+          <Total
+            label="Real esperado"
+            value={b.real_expected}
+            tone={b.real_expected < 0 ? "neg" : "pos"}
+            note={b.real_expected < 0 ? "⚠ Usarías el sueldo siguiente" : "Al cierre del período"}
+          />
+        </footer>
       </main>
 
       {editing && (
@@ -356,12 +386,12 @@ export default function App() {
   );
 }
 
-function Kpi({ label, value, note, tone = "" }) {
+function Total({ label, value, note, tone = "" }) {
   return (
-    <div className="card kpi">
-      <div className="muted small">{label}</div>
+    <div>
+      <div className="muted">{label}</div>
       <div className={`value ${tone}`}>{money(value)}</div>
-      <div className="muted small">{note}</div>
+      <div className="muted">{note}</div>
     </div>
   );
 }
