@@ -32,7 +32,8 @@ export function ConfirmDialog({ text, action = "Eliminar", onCancel, onConfirm }
 
 const today = () => new Date().toLocaleDateString("sv-SE"); // local YYYY-MM-DD
 
-export default function TransactionDialog({ tx, meta, defaultItem, onClose, onSaved }) {
+// `span` is the [first, last] date of the month on screen; `spanName` its name.
+export default function TransactionDialog({ tx, meta, defaultItem, span, spanName, onClose, onSaved }) {
   const isNew = !tx.id;
   const find = (acc, cat, desc) => meta.items.find((i) => i.acc === acc && i.cat === cat && i.desc === desc);
   // New entry: preselect the item (or first item of the group/account) picked in the sidebar.
@@ -44,7 +45,8 @@ export default function TransactionDialog({ tx, meta, defaultItem, onClose, onSa
 
   const [form, setForm] = useState({
     item: initial ? String(initial.id) : "",
-    date: tx.date || today(),
+    // A new entry starts inside the month on screen: today, or its closest date.
+    date: tx.date || [span[0], today(), span[1]].sort()[1],
     amt: tx.amt ?? "",
     status: tx.status || "Paid",
     note: tx.note || "",
@@ -105,6 +107,11 @@ export default function TransactionDialog({ tx, meta, defaultItem, onClose, onSa
           Fecha
           <input type="date" value={form.date} onChange={set("date")} required />
         </label>
+        {form.date && (form.date < span[0] || form.date > span[1]) && (
+          <p role="alert" className="warn small">
+            ⚠ Esta fecha no pertenece a {spanName}: se guardará en otro mes.
+          </p>
+        )}
         <label>
           Monto
           <input type="number" step="any" value={form.amt} onChange={set("amt")} required autoFocus />

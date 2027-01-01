@@ -83,6 +83,7 @@ label.budget { flex-direction: row; align-items: center; gap: 8px; color: var(--
 .budget-bar .bar div { transition: width 0.4s; }
 .budget-bar .bar.over div { background: var(--neg); }
 @media (prefers-reduced-motion: reduce) { .budget-bar .bar div { transition: none; } }
+.moved { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 12px; }
 /* Wide windows: header, table titles and footer stay put; only the rows scroll. */
 @media (min-width: 801px) {
   main.fill { height: 100vh; overflow-y: auto; }

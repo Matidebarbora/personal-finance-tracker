@@ -50,6 +50,7 @@ export default function App() {
   const [picked, setPicked] = useState(() => new Set());
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [movedTo, setMovedTo] = useState(null); // period of a save that landed off screen
   const [collapsed, setCollapsed] = useState(() => new Set(JSON.parse(localStorage.getItem("collapsed") || "[]")));
   useEffect(() => localStorage.setItem("collapsed", JSON.stringify([...collapsed])), [collapsed]);
 
@@ -66,6 +67,7 @@ export default function App() {
     setPicked(new Set());
     setQuery("");
   }, [period, filter]);
+  useEffect(() => setMovedTo(null), [period]);
 
   useEffect(() => {
     if (!period) return;
@@ -278,6 +280,14 @@ export default function App() {
           </p>
         )}
 
+        {movedTo && (
+          <p role="status" className="moved">
+            <span>El movimiento se guardó en <strong>{monthName(movedTo)}</strong>.</span>
+            <button onClick={() => setPeriod(movedTo)}>Ir a ese mes</button>
+            <button onClick={() => setMovedTo(null)}>Cerrar</button>
+          </p>
+        )}
+
         {view === "dashboard" ? (
           <Dashboard data={data} theme={theme} monthName={monthName} />
         ) : (
@@ -435,12 +445,15 @@ export default function App() {
           tx={editing}
           meta={meta}
           defaultItem={selected}
+          span={data.window}
+          spanName={monthName(period)}
           onClose={() => setEditing(null)}
           onSaved={(savedPeriod) => {
             setEditing(null);
             api("/meta").then(setMeta, fail);
-            if (savedPeriod === period) reload();
-            else setPeriod(savedPeriod);
+            // Stay on the month being filled in, even if the row went to another one.
+            setMovedTo(savedPeriod === period ? null : savedPeriod);
+            reload();
           }}
         />
       )}
