@@ -78,6 +78,11 @@ label input, label select { font-size: 14px; }
 .title-totals { display: flex; flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 16px; }
 label.budget { flex-direction: row; align-items: center; gap: 8px; color: var(--tx); font-size: 14px; }
 .budget input { width: 130px; text-align: right; }
+.budget-bar { display: flex; flex: 1 0 100%; align-items: center; gap: 10px; }
+.budget-bar .bar { flex: 1; height: 6px; }
+.budget-bar .bar div { transition: width 0.4s; }
+.budget-bar .bar.over div { background: var(--neg); }
+@media (prefers-reduced-motion: reduce) { .budget-bar .bar div { transition: none; } }
 /* Wide windows: header, table titles and footer stay put; only the rows scroll. */
 @media (min-width: 801px) {
   main.fill { height: 100vh; overflow-y: auto; }

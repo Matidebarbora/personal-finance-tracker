@@ -333,6 +333,7 @@ export default function App() {
                     !isGroup && !selItem && budgetSum > 0 && <span>Gasto esperado {money(budgetSum)}</span>
                   )}
                 </div>
+                {expenseGroup && budget > 0 && <BudgetBar spent={spent} budget={budget} />}
               </div>
               <div className="table">
                 <table>
@@ -493,6 +494,27 @@ function BudgetInput({ value, onSave }) {
         onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
       />
     </label>
+  );
+}
+
+// Full width = the expected amount; it fills as entries are added (paid or not).
+function BudgetBar({ spent, budget }) {
+  const pct = Math.round((spent / budget) * 100);
+  return (
+    <div className="budget-bar">
+      <div
+        className={`bar ${spent > budget ? "over" : ""}`}
+        role="progressbar"
+        aria-label="Avance del gasto esperado"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.max(0, Math.min(pct, 100))}
+        aria-valuetext={`${pct}%: ${money(spent)} de ${money(budget)}`}
+      >
+        <div style={{ width: `${Math.max(0, Math.min(pct, 100))}%` }} />
+      </div>
+      <span className="muted small">{pct}%</span>
+    </div>
   );
 }
 
