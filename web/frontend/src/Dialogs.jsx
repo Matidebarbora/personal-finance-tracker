@@ -14,7 +14,7 @@ function Modal({ title, onClose, children }) {
   );
 }
 
-export function ConfirmDialog({ text, onCancel, onConfirm }) {
+export function ConfirmDialog({ text, action = "Eliminar", onCancel, onConfirm }) {
   return (
     <Modal title="Confirmar" onClose={onCancel}>
       <p>{text}</p>
@@ -23,7 +23,7 @@ export function ConfirmDialog({ text, onCancel, onConfirm }) {
           Cancelar
         </button>
         <button className="danger" onClick={onConfirm}>
-          Eliminar
+          {action}
         </button>
       </div>
     </Modal>

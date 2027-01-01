@@ -92,6 +92,15 @@ def init_db():
                 is_fixed INTEGER DEFAULT 0
             )
         ''')
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS budgets (
+                period TEXT,
+                account TEXT,
+                category TEXT,
+                amount REAL,
+                PRIMARY KEY (period, account, category)
+            )
+        ''')
         cursor.execute("PRAGMA table_info(categories)")
         if 'is_fixed' not in [col[1] for col in cursor.fetchall()]:
             cursor.execute("ALTER TABLE categories ADD COLUMN is_fixed INTEGER DEFAULT 0")
@@ -131,6 +140,11 @@ def delete_transactions(tx_ids):
     with sqlite3.connect(DB_NAME) as conn:
         conn.executemany("DELETE FROM transactions WHERE id = ?", [(tx_id,) for tx_id in tx_ids])
 
+def uncheck_transactions(tx_ids):
+    """Clear the review tick, to go over these rows again."""
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.executemany("UPDATE transactions SET checked = 0 WHERE id = ?", [(tx_id,) for tx_id in tx_ids])
+
 def toggle_transaction_status(tx_id):
     with sqlite3.connect(DB_NAME) as conn:
         conn.execute("UPDATE transactions SET status = CASE WHEN status='Paid' THEN 'Unpaid' ELSE 'Paid' END WHERE id=?", (tx_id,))
@@ -162,48 +176,55 @@ def compute_current_bcc(txs):
     return cc_paid_incomes - cc_paid_expenses
 
 def carry_forward_period(period, exclude_id=None):
-    """Auto-populate an empty period with the most recent prior period's line items,
-    all marked Unpaid. No-op if the period already has transactions, so it never
-    overwrites work in progress. exclude_id skips a row that is about to be moved into
-    this period, so it isn't also copied as a recurring item.
+    """Start an empty period. Groups begin with nothing in them; only two things come
+    from the most recent prior period, as Unpaid:
 
-    Installment purchases (installments_left > 0) count down by one each time they're
-    carried forward, and stop being generated once the last installment has been copied
-    (installments_left == 1 in the source row means that was the final payment).
+    - 'Saldo Mes Anterior', set to that period's CURRENT BCC (actual settled checking
+      balance, PAID CC transactions only; never REAL EXPECTED, which would count
+      pending items twice).
+    - Installment purchases, counting down by one. A row with installments_left == 1
+      was the final payment and is not generated again.
 
-    Traceability handoff: the prior period's own CURRENT BCC (actual settled checking
-    balance — PAID CC transactions only) replaces whatever amount 'Saldo Mes Anterior'
-    had, so each period's starting balance is the real result of the previous one — not
-    just a stale copy of last month's number. This must be CURRENT BCC, not REAL EXPECTED."""
+    No-op if the period already has transactions. exclude_id skips a row that is about
+    to be moved into this period."""
     with sqlite3.connect(DB_NAME) as conn:
-        has_any = conn.execute("SELECT 1 FROM transactions WHERE period=? LIMIT 1", (period,)).fetchone()
-        if has_any:
+        if conn.execute("SELECT 1 FROM transactions WHERE period=? LIMIT 1", (period,)).fetchone():
             return
         prev_row = conn.execute("SELECT period FROM transactions WHERE period < ? ORDER BY period DESC LIMIT 1", (period,)).fetchone()
         if not prev_row:
             return
-        prev_period = prev_row[0]
-        rows = conn.execute(
-            "SELECT account, type, category, description, amount, installments_left FROM transactions WHERE period=? AND id IS NOT ?", (prev_period, exclude_id)
-        ).fetchall()
+        prev = [tx for tx in get_transactions(prev_row[0]) if tx[0] != exclude_id]
         default_date = f"{period}-15"  # inside the period; user sets the real date on edit
-        current_bcc_prev = compute_current_bcc([tx for tx in get_transactions(prev_period) if tx[0] != exclude_id])
+
+        saldo = next((("CC", "Income", tx[4]) for tx in prev
+                      if (tx[2], tx[3], tx[5]) == ("CC", "Income", "Saldo Mes Anterior")), None)
+        if not saldo:
+            row = conn.execute("SELECT category FROM categories WHERE account='CC' AND type='Income' AND description='Saldo Mes Anterior'").fetchone()
+            saldo = row and ("CC", "Income", row[0])
 
         new_rows = []
-        for acc, tx_type, cat, desc, amt, inst_left in rows:
-            if acc == 'CC' and tx_type == 'Income' and desc == 'Saldo Mes Anterior':
-                amt = current_bcc_prev
-            if inst_left and inst_left > 0:
-                if inst_left <= 1:
-                    continue  # last installment was already carried; don't generate another
-                inst_left -= 1
-            new_rows.append((period, acc, tx_type, cat, desc, amt, default_date, inst_left or 0))
+        if saldo:
+            new_rows.append((period, *saldo, "Saldo Mes Anterior", compute_current_bcc(prev), default_date, 0))
+        new_rows += [(period, tx[2], tx[3], tx[4], tx[5], tx[6], default_date, tx[11] - 1)
+                     for tx in prev if tx[11] > 1]
 
-        if new_rows:
-            conn.executemany(
-                "INSERT INTO transactions (period, account, type, category, description, amount, status, note, checked, date, installments_left) VALUES (?, ?, ?, ?, ?, ?, 'Unpaid', '', 0, ?, ?)",
-                new_rows
-            )
+        conn.executemany(
+            "INSERT INTO transactions (period, account, type, category, description, amount, status, note, checked, date, installments_left) VALUES (?, ?, ?, ?, ?, ?, 'Unpaid', '', 0, ?, ?)",
+            new_rows
+        )
+
+# --- Expected spending per group, typed by hand ---
+def get_budgets(period):
+    with sqlite3.connect(DB_NAME) as conn:
+        rows = conn.execute("SELECT account, category, amount FROM budgets WHERE period=?", (period,)).fetchall()
+    return {(account, category): amount for account, category, amount in rows}
+
+def set_budget(period, account, category, amount):
+    """amount=None clears it."""
+    with sqlite3.connect(DB_NAME) as conn:
+        conn.execute("DELETE FROM budgets WHERE period=? AND account=? AND category=?", (period, account, category))
+        if amount is not None:
+            conn.execute("INSERT INTO budgets (period, account, category, amount) VALUES (?, ?, ?, ?)", (period, account, category, amount))
 
 # Categories DB Calls
 def get_categories():
@@ -226,6 +247,7 @@ def update_category_group_name(account, old_cat, new_cat):
     with sqlite3.connect(DB_NAME) as conn:
         conn.execute("UPDATE categories SET category = ? WHERE account = ? AND category = ?", (new_cat, account, old_cat))
         conn.execute("UPDATE transactions SET category = ? WHERE account = ? AND category = ?", (new_cat, account, old_cat))
+        conn.execute("UPDATE OR REPLACE budgets SET category = ? WHERE account = ? AND category = ?", (new_cat, account, old_cat))
 
 def update_leaf_name(cat_id, account, category, old_desc, new_desc):
     with sqlite3.connect(DB_NAME) as conn:

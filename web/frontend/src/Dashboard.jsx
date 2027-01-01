@@ -175,7 +175,7 @@ export default function Dashboard({ data, theme, monthName }) {
       </section>
 
       <section className="card panel">
-        <h2>Grupos: pagado / esperado</h2>
+        <h2>Grupos: pagado / ingresado</h2>
         {dash.groups.map((g) => (
           <div className="group-row" key={g.account + g.category}>
             <div>

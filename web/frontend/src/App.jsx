@@ -11,6 +11,17 @@ const monthName = (period) => {
   return text[0].toUpperCase() + text.slice(1);
 };
 
+const plain = (text) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+// A query made of digits ("30.000", "$4490") searches the amount; any query also searches the text.
+function matches(t, query, accounts) {
+  const q = plain(query.trim());
+  if (!q) return true;
+  const digits = /^[$\d.,\s−-]+$/.test(q) ? q.replace(/\D/g, "") : "";
+  if (digits && String(Math.abs(Math.round(t.amt))).includes(digits)) return true;
+  return plain([t.desc, t.cat, t.note, accounts[t.acc], shortDate(t.date)].join(" ")).includes(q);
+}
+
 function useTheme() {
   const [theme, setTheme] = useState(
     () => localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"),
@@ -38,6 +49,7 @@ export default function App() {
   const [addingItem, setAddingItem] = useState(false);
   const [picked, setPicked] = useState(() => new Set());
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => new Set(JSON.parse(localStorage.getItem("collapsed") || "[]")));
   useEffect(() => localStorage.setItem("collapsed", JSON.stringify([...collapsed])), [collapsed]);
 
@@ -50,7 +62,10 @@ export default function App() {
     }, fail);
   }, []);
 
-  useEffect(() => setPicked(new Set()), [period, filter]);
+  useEffect(() => {
+    setPicked(new Set());
+    setQuery("");
+  }, [period, filter]);
 
   useEffect(() => {
     if (!period) return;
@@ -70,7 +85,8 @@ export default function App() {
   const index = meta.periods.indexOf(period);
   const selected = data.tree.find((n) => n.key === filter) || data.tree[0];
   const ids = new Set(selected.ids);
-  const rows = data.transactions.filter((t) => ids.has(t.id));
+  const listed = data.transactions.filter((t) => ids.has(t.id));
+  const rows = listed.filter((t) => matches(t, query, meta.accounts));
   const b = data.balances;
 
   // Ids still on screen: a row deleted one by one must not stay selected.
@@ -126,6 +142,37 @@ export default function App() {
         else await api("/groups/delete", "POST", { acc: selAcc, cat: selCat });
         setFilter("all");
         await refreshTree();
+      },
+    });
+
+  const reviewed = rows.filter((t) => t.checked).map((t) => t.id);
+  const uncheckAll = () =>
+    setConfirm({
+      text: `¿Destildar ${reviewed.length === 1 ? "1 movimiento revisado" : `${reviewed.length} movimientos revisados`} de “${selected.name}”?`,
+      action: "Destildar",
+      run: async () => {
+        await api("/transactions/uncheck", "POST", { ids: reviewed });
+        await reload();
+      },
+    });
+
+  // "Gasto esperado": one figure per expense group; accounts and "Todo" show the sum.
+  const isGroup = !!selCat && !selItem;
+  const expenseGroup = isGroup && groupItems.some((i) => i.type === "Expense");
+  const inScope = data.budgets.filter((x) => !selAcc || x.acc === selAcc);
+  const budget = isGroup ? inScope.find((x) => x.cat === selCat)?.amt : undefined;
+  const budgetSum = inScope.reduce((sum, x) => sum + x.amt, 0);
+  const spent = listed.reduce((sum, t) => sum + t.amt, 0);
+  const saveBudget = (amt) =>
+    api(`/period/${period}/budget`, "PUT", { acc: selAcc, cat: selCat, amt }).then(reload, fail);
+
+  const removeAll = () =>
+    setConfirm({
+      text: `¿Borrar ${listed.length === 1 ? "el movimiento" : `los ${listed.length} movimientos`} de “${selected.name}” en ${monthName(period)}? No se puede deshacer.`,
+      action: "Borrar",
+      run: async () => {
+        await api("/transactions/delete", "POST", { ids: listed.map((t) => t.id) });
+        await reload();
       },
     });
 
@@ -191,7 +238,7 @@ export default function App() {
         ))}
       </nav>
 
-      <main>
+      <main className={view === "movements" ? "fill" : ""}>
         <header>
           <div>
             <h1>{monthName(period)}</h1>
@@ -245,82 +292,120 @@ export default function App() {
               </div>
             )}
 
-            <div className="card table">
+            <div className="card table-card">
               <div className="table-title">
                 <strong>{selected.name}</strong>
-                <span className="muted">
-                  {selected.key.includes("/") ? "Pagado" : "Neto pagado"} {money(selected.actual)} de{" "}
-                  {money(selected.expected)} esperado
-                </span>
+                <div className="search">
+                  <input
+                    type="search"
+                    aria-label="Buscar por monto o texto"
+                    placeholder="Buscar monto o texto…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  {query.trim() && <span className="muted small">{rows.length} de {listed.length}</span>}
+                </div>
+                <div className="title-buttons">
+                  <button onClick={uncheckAll} disabled={!reviewed.length}>
+                    Destildar revisados
+                  </button>
+                  {selected.key !== "all" && (
+                    <button className="danger" onClick={removeAll} disabled={!listed.length}>
+                      Borrar entradas
+                    </button>
+                  )}
+                </div>
+                <div className="title-totals">
+                  <span className="muted">
+                    {selected.key.includes("/") ? "Pagado" : "Neto pagado"} {money(selected.actual)} de{" "}
+                    {money(selected.expected)} ingresado
+                  </span>
+                  {expenseGroup ? (
+                    <>
+                      <BudgetInput key={`${period}/${selected.key}`} value={budget} onSave={saveBudget} />
+                      {budget != null && (
+                        <span className={budget < spent ? "neg" : "pos"}>
+                          {budget < spent ? `Excedido en ${money(spent - budget)}` : `Queda ${money(budget - spent)}`}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    !isGroup && !selItem && budgetSum > 0 && <span>Gasto esperado {money(budgetSum)}</span>
+                  )}
+                </div>
               </div>
-              <table>
-                <thead>
-                  <tr>
-                    <th>
-                      <input
-                        type="checkbox"
-                        aria-label="Seleccionar todos"
-                        checked={rows.length > 0 && chosen.length === rows.length}
-                        onChange={() => setPicked(new Set(chosen.length === rows.length ? [] : rows.map((t) => t.id)))}
-                      />
-                    </th>
-                    <th>Fecha</th>
-                    <th>Descripción</th>
-                    <th>Estado</th>
-                    <th className="num">Monto</th>
-                    <th>Revisado</th>
-                    <th>
-                      <span className="sr">Acciones</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((t) => (
-                    <tr key={t.id}>
-                      <td>
+              <div className="table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>
                         <input
                           type="checkbox"
-                          className="select"
-                          aria-label={`Seleccionar ${t.desc}`}
-                          checked={picked.has(t.id)}
-                          onChange={() => pick(t.id)}
+                          aria-label="Seleccionar todos"
+                          checked={rows.length > 0 && chosen.length === rows.length}
+                          onChange={() => setPicked(new Set(chosen.length === rows.length ? [] : rows.map((t) => t.id)))}
                         />
-                      </td>
-                      <td className="muted nowrap">{shortDate(t.date)}</td>
-                      <td>
-                        {t.desc}
-                        <div className="muted small">
-                          {[meta.accounts[t.acc], t.cat, t.note, t.installments_left ? `cuotas: ${t.installments_left}` : ""].filter(Boolean).join(" · ")}
-                        </div>
-                      </td>
-                      <td>
-                        <button
-                          className={`pill ${t.status === "Paid" ? "pos" : "warn"}`}
-                          title="Cambiar estado"
-                          onClick={() => act(`/transactions/${t.id}/toggle-paid`)}
-                        >
-                          {t.status === "Paid" ? "Pagado" : "Pendiente"}
-                        </button>
-                      </td>
-                      <td className={`num ${t.type === "Income" ? (t.amt < 0 ? "neg" : "pos") : ""}`}>{money(t.amt)}</td>
-                      <td>
-                        <input
-                          type="checkbox"
-                          className="reviewed"
-                          aria-label={`Revisado: ${t.desc}`}
-                          checked={!!t.checked}
-                          onChange={() => act(`/transactions/${t.id}/toggle-checked`)}
-                        />
-                      </td>
-                      <td className="row-actions">
-                        <button aria-label={`Editar ${t.desc}`} title="Editar" onClick={() => setEditing(t)}>✎</button>
-                        <button aria-label={`Eliminar ${t.desc}`} title="Eliminar" onClick={() => setConfirm({ text: `¿Eliminar “${t.desc}” por ${money(t.amt)}?`, run: () => act(`/transactions/${t.id}`, "DELETE") })}>✕</button>
-                      </td>
+                      </th>
+                      <th>Fecha</th>
+                      <th>Descripción</th>
+                      <th>Estado</th>
+                      <th className="num">Monto</th>
+                      <th>Revisado</th>
+                      <th>
+                        <span className="sr">Acciones</span>
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!rows.length && <p className="muted empty">No hay movimientos aquí.</p>}
+                  </thead>
+                  <tbody>
+                    {rows.map((t) => (
+                      <tr key={t.id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            className="select"
+                            aria-label={`Seleccionar ${t.desc}`}
+                            checked={picked.has(t.id)}
+                            onChange={() => pick(t.id)}
+                          />
+                        </td>
+                        <td className="muted nowrap">{shortDate(t.date)}</td>
+                        <td>
+                          {t.desc}
+                          <div className="muted small">
+                            {[meta.accounts[t.acc], t.cat, t.note, t.installments_left ? `cuotas: ${t.installments_left}` : ""].filter(Boolean).join(" · ")}
+                          </div>
+                        </td>
+                        <td>
+                          <button
+                            className={`pill ${t.status === "Paid" ? "pos" : "warn"}`}
+                            title="Cambiar estado"
+                            onClick={() => act(`/transactions/${t.id}/toggle-paid`)}
+                          >
+                            {t.status === "Paid" ? "Pagado" : "Pendiente"}
+                          </button>
+                        </td>
+                        <td className={`num ${t.type === "Income" ? (t.amt < 0 ? "neg" : "pos") : ""}`}>{money(t.amt)}</td>
+                        <td>
+                          <input
+                            type="checkbox"
+                            className="reviewed"
+                            aria-label={`Revisado: ${t.desc}`}
+                            checked={!!t.checked}
+                            onChange={() => act(`/transactions/${t.id}/toggle-checked`)}
+                          />
+                        </td>
+                        <td className="row-actions">
+                          <button aria-label={`Editar ${t.desc}`} title="Editar" onClick={() => setEditing(t)}>✎</button>
+                          <button aria-label={`Eliminar ${t.desc}`} title="Eliminar" onClick={() => setConfirm({ text: `¿Eliminar “${t.desc}” por ${money(t.amt)}?`, run: () => act(`/transactions/${t.id}`, "DELETE") })}>✕</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!rows.length && (
+                  <p className="muted empty">{listed.length ? "Ningún movimiento coincide." : "No hay movimientos aquí."}</p>
+                )}
+              </div>
             </div>
           </>
         )}
@@ -361,6 +446,7 @@ export default function App() {
       {confirm && (
         <ConfirmDialog
           text={confirm.text}
+          action={confirm.action}
           onCancel={() => setConfirm(null)}
           onConfirm={() => {
             setConfirm(null);
@@ -383,6 +469,30 @@ export default function App() {
         />
       )}
     </div>
+  );
+}
+
+function BudgetInput({ value, onSave }) {
+  const format = (n) => (n == null ? "" : Math.round(n).toLocaleString("es-CL"));
+  const [text, setText] = useState(() => format(value));
+  const save = () => {
+    const digits = text.replace(/\D/g, "");
+    const next = digits ? Number(digits) : null;
+    setText(format(next));
+    if (next !== (value ?? null)) onSave(next);
+  };
+  return (
+    <label className="budget">
+      Gasto esperado
+      <input
+        inputMode="numeric"
+        placeholder="$"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+      />
+    </label>
   );
 }
 

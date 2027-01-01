@@ -97,6 +97,7 @@ def period_payload(period):
         "balances": core.compute_balances(period, txs),
         "checked": sum(1 for t in txs if t[9]),
         "tree": build_tree(txs),
+        "budgets": [{"acc": a, "cat": c, "amt": v} for (a, c), v in core.get_budgets(period).items()],
         "transactions": [as_dict(t) for t in sorted(txs, key=lambda t: (t[10] or "", t[0]))],
     }
 
@@ -122,6 +123,10 @@ class GroupRef(BaseModel):
 
 class GroupName(GroupRef):
     name: Name
+
+
+class BudgetIn(GroupRef):
+    amt: float | None = Field(ge=0, allow_inf_nan=False)
 
 
 class Ids(BaseModel):
@@ -199,6 +204,12 @@ def remove_transactions(body: Ids):
     return {}
 
 
+@app.post("/api/transactions/uncheck")
+def uncheck_transactions(body: Ids):
+    core.uncheck_transactions(body.ids)
+    return {}
+
+
 def require_transaction(tx_id):
     if not core.transaction_exists(tx_id):
         raise HTTPException(404, "Transaction not found")
@@ -234,6 +245,13 @@ def open_period(period: str = PERIOD):
     """Same as landing on a month in the TUI: an empty one is filled from the previous one."""
     core.carry_forward_period(period)
     return period_payload(period)
+
+
+@app.put("/api/period/{period}/budget")
+def set_budget(body: BudgetIn, period: str = PERIOD):
+    group_items(body.acc, body.cat)
+    core.set_budget(period, body.acc, body.cat, body.amt)
+    return {}
 
 
 @app.post("/api/transactions")

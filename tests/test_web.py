@@ -34,6 +34,23 @@ class ApiTests(unittest.TestCase):
     def period(self, p="2026-12"):
         return self.api.get(f"/api/period/{p}").json()
 
+    def test_group_budget(self):
+        body = {"acc": "TCN", "cat": "Cuentas Fijas", "amt": 5000}
+        self.assertEqual(self.api.put("/api/period/2026-12/budget", json=body).status_code, 200)
+        self.assertEqual(self.period()["budgets"], [body])
+        self.assertEqual(self.api.put("/api/period/2026-12/budget", json={**body, "cat": "Nada"}).status_code, 404)
+        self.assertEqual(self.api.put("/api/period/2026-12/budget", json={**body, "amt": -1}).status_code, 422)
+
+    def test_uncheck_many(self):
+        body = {"acc": "CC", "type": "Expense", "cat": "Egresos", "desc": "Luz", "amt": 10,
+                "status": "Paid", "date": "2026-03-10"}
+        self.api.post("/api/transactions", json=body, headers={"X-Wallet": "1"})
+        tx_id = core.get_transactions("2026-03")[-1][0]
+        core.toggle_transaction_checked(tx_id)
+        res = self.api.post("/api/transactions/uncheck", json={"ids": [tx_id]}, headers={"X-Wallet": "1"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(core.get_transactions("2026-03")[-1][9], 0)
+
     def test_browser_must_revalidate(self):
         self.assertEqual(self.api.get("/api/meta").headers["cache-control"], "no-cache")
 
@@ -50,11 +67,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.api.delete(f"/api/transactions/{tx_id}").status_code, 200)
         self.assertEqual(self.period()["transactions"], [])
 
-    def test_opening_a_period_carries_forward(self):
+    def test_opening_a_period_brings_only_balance_and_installments(self):
         self.api.post("/api/transactions", json=TX)
         self.assertEqual(self.period("2027-01")["transactions"], [])
         opened = self.api.post("/api/period/2027-01/open").json()
-        self.assertEqual([t["desc"] for t in opened["transactions"]], ["Enel"])
+        self.assertEqual([t["desc"] for t in opened["transactions"]], [])
 
     def items(self):
         return {(i["cat"], i["desc"]): i["id"] for i in self.api.get("/api/meta").json()["items"]}

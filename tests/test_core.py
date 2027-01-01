@@ -98,18 +98,23 @@ class BarTests(unittest.TestCase):
 
 
 class CarryForwardTests(DBTest):
-    def test_copies_as_unpaid_and_hands_over_the_paid_balance(self):
+    def test_only_the_balance_comes_over(self):
         self.add("Sueldo", 1000, acc="CC", kind="Income", status="Paid")
         self.add("Arriendo", 300, acc="CC", status="Paid")
         self.add("Saldo Mes Anterior", 9999, acc="CC", kind="Income")
         core.carry_forward_period("2027-01")
         rows = self.rows("2027-01")
-        self.assertEqual(rows["Saldo Mes Anterior"][6], 700)
-        self.assertEqual({tx[7] for tx in rows.values()}, {"Unpaid"})
-        self.assertEqual({tx[9] for tx in rows.values()}, {0})
+        self.assertEqual(set(rows), {"Saldo Mes Anterior"})
+        self.assertEqual((rows["Saldo Mes Anterior"][6], rows["Saldo Mes Anterior"][7]), (700, "Unpaid"))
+
+    def test_balance_is_created_from_the_tree_if_the_row_is_missing(self):
+        core.add_category("CC", "Income", "Ingresos", "Saldo Mes Anterior")
+        self.add("Sueldo", 500, acc="CC", kind="Income", status="Paid")
+        core.carry_forward_period("2027-01")
+        self.assertEqual(self.rows("2027-01")["Saldo Mes Anterior"][6], 500)
 
     def test_does_not_touch_a_period_with_rows(self):
-        self.add("Enel")
+        self.add("Iphone", installments=3)
         self.add("Manual", period="2027-01")
         core.carry_forward_period("2027-01")
         self.assertEqual(set(self.rows("2027-01")), {"Manual"})
@@ -123,18 +128,29 @@ class CarryForwardTests(DBTest):
 
 
 class SaveTests(DBTest):
-    def test_new_row_in_unopened_period_keeps_recurring_items(self):
-        self.add("Enel")
+    def test_new_row_in_unopened_period_keeps_installments(self):
+        self.add("Iphone", installments=3)
         self.assertEqual(core.save_transaction(self.data("Nueva", "2026-12-28")), "2027-01")
-        self.assertEqual(set(self.rows("2027-01")), {"Enel", "Nueva"})
+        self.assertEqual(set(self.rows("2027-01")), {"Iphone", "Nueva"})
 
     def test_moving_a_row_does_not_duplicate_it(self):
         self.add("Enel")
-        self.add("Compra")
+        self.add("Compra", installments=3)
         tx_id = self.rows("2026-12")["Compra"][0]
         core.save_transaction(self.data("Compra", "2026-12-28", tx_id))
         self.assertEqual(set(self.rows("2026-12")), {"Enel"})
-        self.assertEqual(sorted(t[5] for t in core.get_transactions("2027-01")), ["Compra", "Enel"])
+        self.assertEqual([t[5] for t in core.get_transactions("2027-01")], ["Compra"])
+
+
+class BudgetTests(DBTest):
+    def test_set_change_clear_and_rename(self):
+        core.set_budget("2027-01", "TCN", "Super", 100)
+        core.set_budget("2027-01", "TCN", "Super", 250)
+        core.update_category_group_name("TCN", "Super", "Comida")
+        self.assertEqual(core.get_budgets("2027-01"), {("TCN", "Comida"): 250})
+        self.assertEqual(core.get_budgets("2027-02"), {})
+        core.set_budget("2027-01", "TCN", "Comida", None)
+        self.assertEqual(core.get_budgets("2027-01"), {})
 
 
 class DashboardTests(DBTest):
