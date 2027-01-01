@@ -143,12 +143,22 @@ class SaveTests(DBTest):
 
 
 class BudgetTests(DBTest):
+    def test_amount_carries_to_later_periods_until_changed(self):
+        key = ("TCN", "Super")
+        core.set_budget("2026-12", *key, 100)
+        self.assertEqual(core.get_budgets("2027-03"), {key: 100})
+        core.set_budget("2027-02", *key, 80)
+        self.assertEqual([core.get_budgets(p)[key] for p in ("2026-12", "2027-01", "2027-03")], [100, 100, 80])
+        core.set_budget("2027-03", *key, None)
+        self.assertEqual(core.get_budgets("2027-04"), {})
+        self.assertEqual(core.get_budgets("2027-02"), {key: 80})
+
     def test_set_change_clear_and_rename(self):
         core.set_budget("2027-01", "TCN", "Super", 100)
         core.set_budget("2027-01", "TCN", "Super", 250)
         core.update_category_group_name("TCN", "Super", "Comida")
         self.assertEqual(core.get_budgets("2027-01"), {("TCN", "Comida"): 250})
-        self.assertEqual(core.get_budgets("2027-02"), {})
+        self.assertEqual(core.get_budgets("2026-12"), {})
         core.set_budget("2027-01", "TCN", "Comida", None)
         self.assertEqual(core.get_budgets("2027-01"), {})
 

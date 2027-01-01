@@ -215,16 +215,18 @@ def carry_forward_period(period, exclude_id=None):
 
 # --- Expected spending per group, typed by hand ---
 def get_budgets(period):
+    """Each group keeps its latest amount until another one is typed: the value in
+    force for a period is the most recent one at or before it."""
     with sqlite3.connect(DB_NAME) as conn:
-        rows = conn.execute("SELECT account, category, amount FROM budgets WHERE period=?", (period,)).fetchall()
-    return {(account, category): amount for account, category, amount in rows}
+        rows = conn.execute("SELECT account, category, amount FROM budgets WHERE period<=? ORDER BY period", (period,)).fetchall()
+    latest = {(account, category): amount for account, category, amount in rows}
+    return {key: amount for key, amount in latest.items() if amount is not None}
 
 def set_budget(period, account, category, amount):
-    """amount=None clears it."""
+    """Applies from this period on. amount=None clears it (stored, so that the
+    earlier value does not come back)."""
     with sqlite3.connect(DB_NAME) as conn:
-        conn.execute("DELETE FROM budgets WHERE period=? AND account=? AND category=?", (period, account, category))
-        if amount is not None:
-            conn.execute("INSERT INTO budgets (period, account, category, amount) VALUES (?, ?, ?, ?)", (period, account, category, amount))
+        conn.execute("INSERT OR REPLACE INTO budgets (period, account, category, amount) VALUES (?, ?, ?, ?)", (period, account, category, amount))
 
 # Categories DB Calls
 def get_categories():
