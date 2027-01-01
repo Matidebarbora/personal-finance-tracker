@@ -34,8 +34,10 @@ on isUp()
 	end try
 end isUp
 
+-- the build time in the URL stops the browser from showing a cached, outdated page
 on showApp()
-	do shell script openCmd & " " & quoted form of appURL()
+	set stamp to do shell script "/usr/bin/stat -f %m " & quoted form of (projectDir & "/web/frontend/dist/index.html")
+	do shell script openCmd & " " & quoted form of (appURL() & "/?v=" & stamp)
 end showApp
 
 on run
