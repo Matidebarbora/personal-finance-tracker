@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, money } from "./api.js";
+import Breakdown from "./Breakdown.jsx";
 import Dashboard from "./Dashboard.jsx";
 import TransactionDialog, { ConfirmDialog, ItemDialog, NameDialog } from "./Dialogs.jsx";
 
@@ -35,9 +36,9 @@ function useTheme() {
 
 export default function App() {
   const [theme, setTheme] = useTheme();
-  const [view, setView] = useState(() => (location.hash === "#dashboard" ? "dashboard" : "movements"));
+  const [view, setView] = useState(() => ({ "#dashboard": "dashboard", "#resumen": "summary" })[location.hash] || "movements");
   useEffect(() => {
-    history.replaceState(null, "", view === "dashboard" ? "#dashboard" : " ");
+    history.replaceState(null, "", { dashboard: "#dashboard", summary: "#resumen" }[view] || " ");
   }, [view]);
   const [meta, setMeta] = useState(null);
   const [period, setPeriod] = useState(null);
@@ -288,7 +289,14 @@ export default function App() {
           </p>
         )}
 
-        {view === "dashboard" ? (
+        {view === "summary" ? (
+          <>
+            <button className="back" onClick={() => setView("movements")}>
+              ← Volver a movimientos
+            </button>
+            <Breakdown data={data} shortDate={shortDate} />
+          </>
+        ) : view === "dashboard" ? (
           <Dashboard data={data} theme={theme} monthName={monthName} />
         ) : (
           <>
@@ -421,23 +429,22 @@ export default function App() {
           </>
         )}
 
-        <footer aria-label="Resumen del mes">
-          <div className="footer-title">Mes</div>
-          <Total label="Saldo actual" value={b.current_bcc} note="Solo lo ya pagado" />
-          <Total label="Ingresos pendientes" value={b.income_unpaid} note="Por recibir" />
-          <Total
-            label="Comprometido"
-            value={b.committed}
-            tone="warn"
-            note={`Nac. ${money(b.tcn)} · Int. ${money(b.tci)} · Egr. ${money(b.cc_unpaid)}`}
-          />
-          <Total
-            label="Real esperado"
-            value={b.real_expected}
-            tone={b.real_expected < 0 ? "neg" : "pos"}
-            note={b.real_expected < 0 ? "⚠ Usarías el sueldo siguiente" : "Al cierre del período"}
-          />
-        </footer>
+        {view !== "summary" && (
+          <footer aria-label="Resumen del mes">
+            <button title="Ver el desglose completo" onClick={() => setView("summary")}>
+              <span className="footer-title">Mes</span>
+              <Total label="Saldo actual" value={b.current_bcc} />
+              <Total label="Ingresos pendientes" value={b.income_unpaid} />
+              <Total label="Comprometido" value={b.committed} tone="warn" />
+              <Total
+                label={b.real_expected < 0 ? "⚠ Real esperado" : "Real esperado"}
+                value={b.real_expected}
+                tone={b.real_expected < 0 ? "neg" : "pos"}
+              />
+              <span className="muted">Ver desglose ›</span>
+            </button>
+          </footer>
+        )}
       </main>
 
       {editing && (
@@ -531,12 +538,11 @@ function BudgetBar({ spent, budget }) {
   );
 }
 
-function Total({ label, value, note, tone = "" }) {
+function Total({ label, value, tone = "" }) {
   return (
-    <div>
-      <div className="muted">{label}</div>
-      <div className={`value ${tone}`}>{money(value)}</div>
-      <div className="muted">{note}</div>
-    </div>
+    <span className="total">
+      <span className="muted">{label}</span>
+      <span className={`value ${tone}`}>{money(value)}</span>
+    </span>
   );
 }

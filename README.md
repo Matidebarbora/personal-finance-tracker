@@ -8,9 +8,9 @@ Control de finanzas personales que corre en tu propio computador: ingresos y gas
 - Árbol de cuentas, grupos e ítems que se pueden crear, renombrar, quitar y colapsar.
 - Movimientos con estado pagado/pendiente, marca de revisado, nota y cuotas.
 - **Real esperado:** cuánto quedará al cierre del período contando lo pendiente.
-- **Gasto esperado** por grupo, que se mantiene de un mes al siguiente, con barra de avance.
+- **Gasto esperado** por grupo, que se mantiene de un mes al siguiente, con barra de avance. En lo comprometido, cada grupo cuenta lo mayor entre su gasto esperado y lo ingresado.
 - Búsqueda por monto o texto, destildar y borrar por grupo.
-- Dashboard con gráficos.
+- Dashboard con gráficos y desglose completo del mes al hacer clic en los totales.
 - Cada mes nuevo parte vacío: solo llegan el saldo del mes anterior y las cuotas pendientes.
 - Temas claro y oscuro.
 

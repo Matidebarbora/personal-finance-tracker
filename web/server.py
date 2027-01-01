@@ -240,6 +240,11 @@ def dashboard(period: str = PERIOD):
     }
 
 
+@app.get("/api/period/{period}/breakdown")
+def breakdown(period: str = PERIOD):
+    return core.balance_breakdown(period)
+
+
 @app.post("/api/period/{period}/open")
 def open_period(period: str = PERIOD):
     """Same as landing on a month in the TUI: an empty one is filled from the previous one."""

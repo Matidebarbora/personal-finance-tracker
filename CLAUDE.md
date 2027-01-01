@@ -28,6 +28,7 @@ FastAPI (`web/server.py`) + React/Vite (`web/frontend/`), local only. Writes req
 - **Layout**: collapsible account/group tree (state in localStorage), light and dark themes, month balances in a fixed footer. On wide windows only the table rows scroll.
 - **Table header** (for the selected tree node): search by amount or text, "Destildar revisados" (clears ticks on the visible rows), "Borrar entradas" (deletes the node's rows in that period), the node's paid/entered totals, and for expense groups the hand-typed "Gasto esperado" with a progress bar (entered / expected, paid or not; red when exceeded).
 - **Adding a row**: the date defaults to inside the period on screen, the dialog warns when the date belongs to another period, and saving never switches period by itself (that looked like data loss).
+- **Footer → breakdown** (`#resumen`): the fixed footer shows only labels and figures and is one button; it opens `Breakdown.jsx`, fed by `core.balance_breakdown()`: the rows behind each figure, unpaid CC expenses outside `Egresos` (not counted), and, in groups below their expected amount, what is still missing.
 - **Dashboard** (`#dashboard`): how CURRENT BCC becomes REAL EXPECTED, spending by period and category, group paid/entered, pending installments. Aggregations live in `core.py`; "spending" excludes `Pago TC ...` rows so card purchases are not counted twice.
 - Renaming `Saldo Mes Anterior`, `Pago TC ...` and CC `Egresos` is refused, because the rules match them by name.
 
@@ -51,7 +52,7 @@ Tables, all created/migrated in `init_db()` (migrations are inline `ALTER TABLE`
   - When reading via `get_transactions()`, tuple indices matter throughout the code: `tx[2]=account, tx[3]=type, tx[4]=category, tx[5]=description, tx[6]=amount, tx[7]=status, tx[8]=note, tx[9]=checked, tx[10]=date, tx[11]=installments_left`. **Append-only**: new columns go at the end of the SELECT so these indices never shift.
 - **categories**: `id, account, type, category, description, is_fixed`
   - Defines the tree structure (the catalog of line items). `is_fixed` is **dead** — the pinning feature was removed; the column is kept only so existing DBs still load.
-- **budgets**: `period, account, category, amount` — the hand-typed "Gasto esperado" per group (web only). An amount applies from its period onwards until another is typed (`get_budgets` reads the latest at or before the period; a NULL amount records a cleared one). Informative: it does not feed REAL EXPECTED.
+- **budgets**: `period, account, category, amount` — the hand-typed "Gasto esperado" per group (web only). An amount applies from its period onwards until another is typed (`get_budgets` reads the latest at or before the period; a NULL amount records a cleared one). Each expense group counts the **higher** of its amount and its entries (`assumed_expenses` adds what is missing, applied in `compute_balances`, so footer, breakdown, dashboard and TUI agree). For checking-account groups, paid entries are already out of the balance, so nothing counts twice.
 - **settings**: `key, value` — **unused**. The table is still created in `init_db()` so existing DBs load, but there are no getter/setter helpers and nothing reads it (old DBs may hold a stale `arriendo_proximo_mes` row from the removed rent reserve — ignore it).
 
 ## Key behaviors (non-obvious)

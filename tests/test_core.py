@@ -163,6 +163,50 @@ class BudgetTests(DBTest):
         self.assertEqual(core.get_budgets("2027-01"), {})
 
 
+class BreakdownTests(DBTest):
+    def test_sections_add_up_and_show_what_is_still_to_come(self):
+        self.add("Sueldo", 1000, acc="CC", kind="Income", cat="Ingresos", status="Paid")
+        self.add("Arriendo", 300, acc="CC", cat="Egresos")
+        self.add("Otro", 40, acc="CC", cat="Varios")
+        self.add("Enel", 100)
+        core.add_category("TCN", "Expense", "Cuentas Fijas", "Enel")
+        core.set_budget("2026-12", "TCN", "Cuentas Fijas", 250)
+        d = core.balance_breakdown("2026-12")
+        b = d["balances"]
+        self.assertEqual(d["income_paid"]["total"] - d["expense_paid"]["total"], b["current_bcc"])
+        self.assertEqual(d["tcn"]["total"] + d["tci"]["total"] + d["cc_unpaid"]["total"], b["committed"])
+        self.assertEqual(d["ignored"]["total"], 40)
+        [group] = d["tcn"]["groups"]
+        self.assertEqual((group["total"], group["extra"]), (250, 150))
+
+
+class AssumedExpenseTests(DBTest):
+    def test_group_without_entries_counts_its_expected_amount(self):
+        for acc, cat in (("TCN", "Super"), ("TCI", "Web"), ("CC", "Egresos")):
+            core.add_category(acc, "Expense", cat, "x")
+            core.set_budget("2026-12", acc, cat, 100)
+        core.set_budget("2026-12", "TCN", "Quitado", 999)  # no longer in the tree
+        b = core.compute_balances("2026-12")
+        self.assertEqual((b["tcn"], b["tci"], b["cc_unpaid"], b["real_expected"]), (100, 100, 100, -300))
+        d = core.balance_breakdown("2026-12")
+        self.assertEqual(d["tcn"]["total"] + d["tci"]["total"] + d["cc_unpaid"]["total"], b["committed"])
+
+    def test_the_higher_of_expected_and_entered_counts(self):
+        core.add_category("TCN", "Expense", "Super", "x")
+        core.set_budget("2026-12", "TCN", "Super", 100)
+        self.add("x", 30, cat="Super")
+        self.assertEqual(core.compute_balances("2026-12")["committed"], 100)
+        self.add("x", 90, cat="Super")
+        self.assertEqual(core.compute_balances("2026-12")["committed"], 120)
+
+    def test_a_paid_checking_expense_is_not_counted_twice(self):
+        core.add_category("CC", "Expense", "Egresos", "x")
+        core.set_budget("2026-12", "CC", "Egresos", 100)
+        self.add("x", 30, acc="CC", cat="Egresos", status="Paid")
+        b = core.compute_balances("2026-12")
+        self.assertEqual((b["current_bcc"], b["cc_unpaid"], b["real_expected"]), (-30, 70, -100))
+
+
 class DashboardTests(DBTest):
     def test_card_payments_are_not_spending(self):
         self.add("Compra", 60)

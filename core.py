@@ -257,10 +257,28 @@ def update_leaf_name(cat_id, account, category, old_desc, new_desc):
         conn.execute("UPDATE transactions SET description = ? WHERE account = ? AND category = ? AND description = ?", (new_desc, account, category, old_desc))
 
 # --- Balances & summaries ---
+def assumed_expenses(period, txs):
+    """{(account, category): amount still to add} so that every group with an expected
+    amount counts the HIGHER of that amount and its entries. Entries already count on
+    their own, so this is only what is missing to reach the expected amount."""
+    entered = {}
+    for tx in txs:
+        entered[(tx[2], tx[4])] = entered.get((tx[2], tx[4]), 0) + tx[6]
+    in_tree = {(c[1], c[3]) for c in get_categories() if c[2] == "Expense"}
+    return {key: amount - entered.get(key, 0) for key, amount in get_budgets(period).items()
+            if key in in_tree and amount > entered.get(key, 0)}
+
 def compute_balances(period, txs=None):
     """Every figure behind REAL EXPECTED for a period, shared by all interfaces."""
     txs = get_transactions(period) if txs is None else txs
     tcn, tci, cc_unpaid, income_unpaid = compute_balance_components(period, txs)
+    for (account, _), amount in assumed_expenses(period, txs).items():
+        if account == "TCN":
+            tcn += amount
+        elif account == "TCI":
+            tci += amount
+        else:
+            cc_unpaid += amount
     current_bcc = compute_current_bcc(txs)
     funds = current_bcc + income_unpaid
     return {"current_bcc": current_bcc, "income_unpaid": income_unpaid, "funds": funds,
@@ -367,6 +385,52 @@ def pending_installments(txs):
     """Purchases with installments left; `left` includes this period's one."""
     return [{"desc": tx[5], "left": tx[11], "amount": tx[6], "total": tx[6] * tx[11]}
             for tx in txs if tx[11] > 0]
+
+def balance_breakdown(period):
+    """The rows behind each balance figure. A group below its expected amount carries
+    the difference in "extra", already included in its total."""
+    txs = get_transactions(period)
+    balances = compute_balances(period, txs)
+
+    def section(key, label, rows):
+        groups = {}
+        for tx in rows:
+            groups.setdefault(tx[4], []).append(
+                {"id": tx[0], "desc": tx[5], "amt": tx[6], "date": tx[10], "status": tx[7], "note": tx[8]})
+        return {"key": key, "label": label, "total": sum(tx[6] for tx in rows),
+                "groups": sorted(({"cat": c, "total": sum(r["amt"] for r in g), "rows": g} for c, g in groups.items()),
+                                 key=lambda g: -g["total"])}
+
+    assumed = assumed_expenses(period, txs)
+
+    def add_assumed(data, account):
+        for (acc, cat), amount in assumed.items():
+            if acc != account:
+                continue
+            group = next((g for g in data["groups"] if g["cat"] == cat), None)
+            if not group:
+                group = {"cat": cat, "total": 0, "rows": []}
+                data["groups"].append(group)
+            group["extra"] = amount
+            group["total"] += amount
+            data["total"] += amount
+        data["groups"].sort(key=lambda g: -g["total"])
+        return data
+
+    cc = [tx for tx in txs if tx[2] == "CC"]
+    unpaid_expenses = [tx for tx in cc if tx[3] == "Expense" and tx[7] == "Unpaid"]
+
+    return {
+        "balances": balances,
+        "income_paid": section("income_paid", "Ingresos recibidos", [t for t in cc if t[3] == "Income" and t[7] == "Paid"]),
+        "expense_paid": section("expense_paid", "Gastos ya pagados", [t for t in cc if t[3] == "Expense" and t[7] == "Paid"]),
+        "income_unpaid": section("income_unpaid", "Ingresos pendientes", [t for t in cc if t[3] == "Income" and t[7] == "Unpaid"]),
+        "tcn": add_assumed(section("tcn", ACCOUNT_NAMES["TCN"], [t for t in txs if t[2] == "TCN"]), "TCN"),
+        "tci": add_assumed(section("tci", ACCOUNT_NAMES["TCI"], [t for t in txs if t[2] == "TCI"]), "TCI"),
+        "cc_unpaid": add_assumed(section("cc_unpaid", "Egresos pendientes", [t for t in unpaid_expenses if t[4] == "Egresos"]), "CC"),
+        # Unpaid checking expenses outside "Egresos" are not part of the formula.
+        "ignored": section("ignored", "No considerado", [t for t in unpaid_expenses if t[4] != "Egresos"]),
+    }
 
 # --- Names the rules depend on ---
 def is_protected_group(account, category):

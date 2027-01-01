@@ -39,7 +39,10 @@ header { display: flex; flex-wrap: wrap; justify-content: space-between; align-i
 h1 { margin: 0; font-size: 28px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
-footer { position: sticky; bottom: 0; margin: auto -28px 0; padding: 8px 28px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; align-items: center; white-space: nowrap; background: var(--card); border-top: 1px solid var(--line); font-size: 11px; }
+footer { position: sticky; bottom: 0; margin: auto -28px 0; background: var(--card); border-top: 1px solid var(--line); }
+footer button { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 14px; padding: 8px 28px; border: 0; border-radius: 0; background: transparent; font-size: 11px; text-align: left; }
+footer button:hover { background: var(--accbg); }
+footer .total { display: flex; flex-direction: column; white-space: nowrap; }
 footer .value { font-size: 17px; font-weight: 600; }
 .footer-title { color: var(--mut); font-weight: 600; text-transform: uppercase; }
 .table-title { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 12px; border-bottom: 1px solid var(--line); }
@@ -84,6 +87,20 @@ label.budget { flex-direction: row; align-items: center; gap: 8px; color: var(--
 .budget-bar .bar.over div { background: var(--neg); }
 @media (prefers-reduced-motion: reduce) { .budget-bar .bar div { transition: none; } }
 .moved { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 12px; }
+.back { align-self: flex-start; }
+.breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 16px; align-items: start; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.card-head h2 { margin: 0; }
+.card-head strong { font-size: 22px; white-space: nowrap; }
+.line, summary { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.line > span:last-child, summary > span:last-child { white-space: nowrap; }
+.line.assumed { padding-left: 27px; }
+summary { cursor: pointer; font-weight: 600; border-top: 1px solid var(--line); }
+summary > span:first-child::before { content: "▸ "; color: var(--mut); }
+details[open] > summary > span:first-child::before { content: "▾ "; }
+details.sub { padding-left: 14px; }
+details.sub > summary { font-weight: 400; border-top: 0; }
+details.sub > .line { padding-left: 18px; }
 /* Wide windows: header, table titles and footer stay put; only the rows scroll. */
 @media (min-width: 801px) {
   main.fill { height: 100vh; overflow-y: auto; }
@@ -96,8 +113,7 @@ label.budget { flex-direction: row; align-items: center; gap: 8px; color: var(--
 }
 @media (max-width: 800px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
-  footer { white-space: normal; }
-  footer > div { flex: 1 1 40%; }
+  footer .total { flex: 1 1 40%; white-space: normal; }
   .footer-title { display: none; }
   nav { position: static; height: auto; max-height: 300px; border-right: 0; border-bottom: 1px solid var(--line); }
 }
